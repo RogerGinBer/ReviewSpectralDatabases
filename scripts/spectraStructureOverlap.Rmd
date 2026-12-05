@@ -1,0 +1,272 @@
+---
+title: "Spectra-Structure overlap analysis"
+author: "RogerGB"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(forcats)
+library(paletteer)
+library(UpSetR)
+```
+
+
+```{r}
+structure_db <- read.csv("../results/structure_database_classyfire.csv")
+compound_to_db <- read.csv("../results/compound_to_db.csv") |> select(!X) |>
+    rename("inchikey" = "inchikey_14chr")
+spectra_db <- read.csv("../results/database_identifiers.csv")|>
+    rename("inchikey" = "InChIKey", "source" = "Source")
+
+```
+
+```{r}
+hmdb_detected <- read.csv("../data/HMDB/detected_metabolites-2026-10-21.csv")|>
+    mutate(inchikey = substring(INCHIKEY, 1, 14), source = "HMDB Detected")|>
+    select(source, inchikey)
+compound_to_db <- rbind(compound_to_db, hmdb_detected)
+
+```
+
+
+```{r}
+spectra_db_global <- read.csv("../results/global_identifiers.csv")|>
+    rename("inchikey" = "InChIKey")
+spectra_db_global$source <- "All Spectral DBs"
+structure_db_global <- data.frame(inchikey = unique(structure_db$inchikey_14chr),source="All Structure DBs") 
+
+spectra_db <- rbind(spectra_db[,c("inchikey","source")], spectra_db_global)
+compound_to_db <- rbind(compound_to_db, structure_db_global)
+```
+
+
+```{r}
+matched_comp_spec <- left_join(compound_to_db, spectra_db, by = "inchikey", relationship = "many-to-many")
+matched_comp_spec <- rename(matched_comp_spec, "source_compound"="source.x", "source_spectra" = "source.y")
+```
+
+```{r}
+unmatched_spec <- anti_join(spectra_db[spectra_db$source != "Global",], compound_to_db, by="inchikey")
+print(nrow(unmatched_spec))
+print(length(unique(unmatched_spec$inchikey)))
+```
+
+```{r}
+match_tbl <- table(matched_comp_spec$source_compound, matched_comp_spec$source_spectra)
+match_tbl
+```
+
+```{r}
+match_df <- reshape2::melt(as.data.frame(match_tbl))
+match_df_prop <- reshape2::melt(as.data.frame(match_tbl/match_tbl[,"All Spectral DBs"]))
+
+total_n <- compound_to_db$source |> table()
+match_df_prop_absolute <- reshape2::melt(t(match_tbl/as.numeric(total_n))|>t())
+
+
+match_df$relative_coverage <- match_df_prop$value
+match_df$absolute_coverage <- match_df_prop_absolute$value
+
+```
+
+```{r fig.height=6, fig.width=7}
+f_sp <- fct_count(spectra_db$source,sort = T)$f |> rev()
+#f_sp <- fct_count(matched_comp_spec$source_spectra[matched_comp_spec$source_compound == "All Structure DBs"],sort = T)$f |> rev()
+
+
+f_st <- fct_count(compound_to_db$source,sort = T)$f |>rev()
+cols <- paletteer_c("grDevices::Oslo", 200)[0:185]
+p1 <- ggplot(match_df, 
+       aes(x=factor(Var1, levels = f_st, ordered = T),
+           y=factor(Var2, levels = f_sp, ordered = T))) +
+    geom_tile(aes(fill=absolute_coverage*100)) +
+    geom_text(aes(label=value, fill = absolute_coverage * 100,
+                  color = after_scale(prismatic::best_contrast(.data$fill, c("white", "black")))), size=3.5)+
+    #paletteer::scale_fill_paletteer_c("grDevices::Oslo", direction = 1, limits=c(0,30), breaks=seq(0,30,5)) +
+    #scale_fill_c(low = "grey95", high="#3C5488", limits=c(0,30), breaks=seq(0,30,5))+
+    scale_fill_gradientn(colors=cols,  limits=c(0,50), breaks=seq(0,50,5))+
+    xlab("Structural databases") +
+    ylab("Spectral databases") +
+    ggtitle("Number of overlapping compounds")+
+    theme_minimal()+
+    labs(fill = "Coverage (%)")+ 
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust=1))
+p1
+
+ 
+```
+
+
+```{r}
+spectra_db$found_in_st_global <- ifelse(spectra_db$inchikey %in% structure_db_global$inchikey, "Yes", "No")
+    
+p2 <- ggplot(spectra_db, aes(y = factor(source, levels = f_sp, ordered = T))) +
+    geom_bar(aes(fill = found_in_st_global)) +
+    scale_fill_manual(values = c("Yes" = "#47587d", "No" = "#cb5f50"))+
+    labs(fill="Found in structural databases")+
+    scale_x_reverse(labels = scales::label_number_auto(), n.breaks=6L) + xlab("Number of structures") +ylab("") +
+    theme_minimal() + theme(legend.position = "bottom")
+p2
+
+```
+```{r}
+compound_to_db$found_in_sp_global <- ifelse(compound_to_db$inchikey %in% spectra_db_global$inchikey, "Yes", "No")
+p3 <- ggplot(compound_to_db, aes(x = factor(source, levels = f_st, ordered = T))) + ylab("Number of structures") + xlab("")+
+        geom_bar(aes(fill = found_in_sp_global)) +
+    scale_fill_manual(values = c("Yes" = "#47587d", "No" = "#cb5f50"))+
+    labs(fill="Found in spectral databases")+
+    theme_minimal() + theme(legend.position = "top")
+p3
+
+```
+
+```{r fig.width=10, fig.height=7}
+library(patchwork)
+l <- p2 + p1 + plot_layout(widths = c(1, 2))
+l[[2]] <- l[[2]] + ylab("") + labs(title = NULL) + theme(axis.text.y=element_blank())
+l +   plot_annotation(title = "Database overlap analysis")
+```
+
+```{r fig.width=10, fig.height=7}
+library(patchwork)
+l <- plot_spacer() + p3 + p2 + p1 + 
+    plot_layout(ncol = 2, widths = c(1, 2.5), heights = c(1,2.5))
+l[[2]] <- l[[2]] + labs(title = NULL) +
+    theme(axis.text.x=element_blank(), plot.margin = margin(0,0,0,0), legend.position = "right")+
+    labs(fill="Found in \nspectral \ndatabases", y="Structures")+
+    theme(axis.text = element_text(size=10,color = "black"), legend.text = element_text(size=10))
+l[[3]] <- l[[3]] + labs(title = NULL, x="Structures") +
+    theme(axis.text.x=element_text(angle = 90, hjust = 1, vjust = 0.5),
+          panel.grid.minor.x = element_blank(),
+          plot.margin = margin(0,0,0,0))+
+    theme(axis.text = element_text(size=10,color = "black"), legend.text = element_text(size=10))
+l[[4]] <- l[[4]] + ylab("") + labs(title = NULL) +
+    theme(axis.text.y=element_blank(), plot.margin = margin(0,0,0,0), legend.key.height = unit(1.3,"cm"),
+          legend.title = element_text(margin = margin(0,0,12,0)))+
+        theme(axis.text = element_text(size=10,color = "black"), legend.text = element_text(size=10))
+l
+```
+
+```{r}
+ggsave("../panels/Figure2.png", l, width = 10, height = 7, units = "in", dpi = 600)
+ggsave("../panels/Figure2.svg", l, width = 10, height = 7, units = "in", dpi = 600)
+
+
+```
+
+
+# Finding non-covered structures common in many structural DBs
+
+```{r}
+spectra_db_fix <- spectra_db
+spectra_db_fix$source[spectra_db_fix$source =="HMDB"] <- "HMDB_SP"
+f_sp_fix <- as.character(f_sp)
+f_sp_fix[f_sp_fix == "HMDB"] <- "HMDB_SP"
+
+all_df <- rbind(spectra_db_fix[,1:2], compound_to_db[,1:2])
+all_df <- all_df[!grepl("^All", all_df$source), ]
+input_lst <- lapply(unique(all_df$source), function(x){
+    all_df$inchikey[all_df$source == x]
+})
+names(input_lst) <- unique((all_df$source))
+all_ol_df <- fromList(input_lst)
+# library(UpSetR)
+# upset(fromList(input_lst), nsets = 30, number.angles = 0, order.by = "freq", nintersects = 15)
+
+all_st_sum <- apply(all_ol_df[,colnames(all_ol_df)%in%f_st], 1, sum)
+all_sp_sum <- apply(all_ol_df[,colnames(all_ol_df)%in%f_sp_fix], 1, sum)
+
+table(all_sp_sum, all_st_sum)|> addmargins()
+```
+
+```{r}
+all_ik <- unique(unlist(input_lst))
+rare_compounds <- all_ik[all_sp_sum == 0 &  all_st_sum == 7]
+rare_db <- structure_db[structure_db$inchikey_14chr %in% rare_compounds,]
+#rare_db <- left_join(rare_db, pubchemlite_df, c("inchikey_14chr" = "FirstBlock"))
+```
+
+
+```{r}
+counts_structure_db <- compound_to_db[,1:2] |> 
+    dplyr::filter(source != "All Structure DBs")|>
+    group_by(inchikey)|>
+    summarize(n_structure_db = length(unique(source)))
+structure_db <- left_join(structure_db, counts_structure_db, by=c("inchikey_14chr" = "inchikey"))
+
+
+counts_spectral_db <- spectra_db|> 
+    dplyr::filter(source != "All Spectral DBs")|>
+    group_by(inchikey)|>
+    summarize(n_spectral_db = n())
+structure_db <- left_join(structure_db, counts_spectral_db, by=c("inchikey_14chr" = "inchikey"))
+structure_db$n_spectral_db[is.na(structure_db$n_spectral_db)] <- 0
+
+
+structure_db <- dplyr::arrange(structure_db, n_spectral_db, -n_structure_db) |>select(-X)
+structure_db <- relocate(structure_db, n_structure_db)
+no_coverage_db <- structure_db[structure_db$n_spectral_db == 0,]
+high_relevance <- no_coverage_db[no_coverage_db$n_structure_db > 5,]
+```
+
+```{r fig.width=10}
+ggplot(no_coverage_db|>filter(!is.na(class)))+
+    geom_bar(aes(y=class|>fct_lump_n(n=25)|>fct_infreq()|>fct_rev(),fill=fct_lump_n(superclass,10)))+
+    labs(fill="Superclass")+
+    ylab("Class")+xlab("Structures in >=6 DBs with no MS/MS")+
+    theme_minimal()
+```
+
+```{r fig.width=10}
+ggplot(high_relevance|>filter(!is.na(class)))+
+    geom_bar(aes(y=class|>fct_lump_n(n=25)|>fct_infreq()|>fct_rev(),fill=fct_lump_n(superclass,10)))+
+    labs(fill="Superclass")+
+    ylab("Class")+xlab("Structures in >=6 DBs with no MS/MS")+
+    theme_minimal()
+```
+
+```{r}
+# hist(rare_db$MonoisotopicMass, breaks=50)
+```
+
+```{r}
+notsorare_compounds <- all_ik[all_sp_sum == 0 &  all_st_sum >=5]
+notsorare_db <- structure_db[structure_db$inchikey_14chr %in% notsorare_compounds,]
+# notsorare_db <- left_join(notsorare_db, pubchemlite_df, c("inchikey_14chr" = "FirstBlock"))
+
+```
+
+
+
+```{r eval=FALSE}
+commercial_data <- read.csv("C:/Users/Roger/Documents/Proyecto predeterminado/pubchem-tables/out/pubchem_catalog_identifiers.csv")
+commercial_data$inchikey_14chr <- substr(commercial_data$inchikey, 1, 14)
+ik_available_vendor <- unique(commercial_data$inchikey_14chr)
+
+high_relevance$vendor_available <- high_relevance$inchikey_14chr %in% ik_available_vendor
+table(high_relevance$vendor_available)
+```
+```{r eval=FALSE}
+ik_available_vendor <- unique(commercial_data$inchikey_14chr)
+no_coverage_db$vendor_available <- no_coverage_db$inchikey_14chr %in% ik_available_vendor
+table(no_coverage_db$vendor_available)
+table(no_coverage_db$vendor_available)|>prop.table()
+table(no_coverage_db$n_structure_db, no_coverage_db$vendor_available)|>prop.table(margin = 1)|>round(2)
+
+write.csv(no_coverage_db[grepl("^C", no_coverage_db$formula),],
+          file = "../results/SupplementaryFile_nocoverage_comps.csv")
+
+write.csv(no_coverage_db[grepl("^C", no_coverage_db$formula)&no_coverage_db$n_structure_db>4,],
+          file = "../results/SupplementaryFile_nocoverage_comps_highpriority.csv")
+
+
+```
+

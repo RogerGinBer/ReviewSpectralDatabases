@@ -1,0 +1,285 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(forcats)
+library(ggmosaic)  #devtools::install_github("haleyjeppson/ggmosaic")
+library(paletteer)
+library(patchwork)
+```
+
+
+```{r}
+merged_meta_sp <- read.csv("../../ReviewSpectralDatabases_private/all_spectral_db_metadata.csv")
+
+```
+```{r}
+meta_ms2 <- merged_meta_sp|>
+    filter(msLevel == 2)|>
+    mutate(precursorMz=as.numeric(precursorMz))|>
+    filter(!is.na(precursorMz) & between(precursorMz,0,2e3))
+```
+
+```{r fig.height=5, fig.width=8}
+ggplot(meta_ms2)+
+    geom_density(aes(x=as.numeric(precursorMz)), fill="royalblue")+
+    scale_x_continuous(limits=c(50,1200))+
+    ylab("Density (arb. unit)")+
+    xlab("MS/MS precursor m/z")+
+    facet_wrap(vars(Source), nrow=4, scales = "free_y")+
+    theme_minimal()+theme(axis.text.y = element_blank(), margins = unit(c(5,5,5,5), "mm"))
+ggsave("../panels/SuppFigure8.svg", device = "svg", width = 8, height = 5, fix_text_size=FALSE)
+```
+
+## Adduct frequencies
+
+```{r}
+merged_meta_sp$adduct_fct <- fct_lump_n(merged_meta_sp$adduct_norm, 14)|>fct_infreq()
+
+adduct_df <- merged_meta_sp|>filter(!is.na(adduct_fct))
+adduct_df$Source <- forcats::fct_reorder(adduct_df$Source, adduct_df$adduct_fct, function(x){sum(x%in%c("[M+H]+", "[M-H]-"))/length(x)})|>fct_rev()
+p_adduct_prop_global <- ggplot(adduct_df) +
+    geom_bar(aes(y=Source, fill=adduct_fct), position = "fill") +
+    scale_fill_paletteer_d("ggthemes::Tableau_20")+
+    theme_minimal()+
+    labs(fill="Adduct", y = NULL, x="Proportion of spectra")
+p_adduct_prop_global
+
+ggplot(merged_meta_sp|>filter(adduct_norm_charge>0& msLevel==2)) +
+    geom_bar(aes(y=Source, fill=adduct_fct)) +
+    theme_minimal() 
+
+ggplot(merged_meta_sp|>filter(adduct_norm_charge>0)) +
+    geom_bar(aes(y=Source, fill=adduct_fct)) +
+    theme_minimal() 
+
+ggplot(merged_meta_sp|>filter(adduct_norm_charge<0)) +
+    geom_bar(aes(y=Source, fill=adduct_fct)) +
+    theme_minimal()
+
+```
+
+
+```{r}
+# merged_meta_sp$adduct_fct <- fct_lump_n(merged_meta_sp$adduct_norm, 11)|>fct_infreq()
+# 
+# adduct_df <- merged_meta_sp|>filter(!is.na(adduct_fct))
+# adduct_df$Source <- forcats::fct_reorder(adduct_df$Source, adduct_df$adduct_fct, function(x){sum(x%in%c("[M+H]+", "[M-H]-"))/length(x)})|>fct_rev()
+# p_adduct_prop_global <- ggplot(adduct_df|>dplyr::filter(!is.na(polarity))) +
+#     geom_bar(aes(y=Source, fill=adduct_fct), position = "fill") +
+#     scale_fill_paletteer_d("ggthemes::Tableau_20")+
+#     theme_minimal()+
+#     labs(fill="Adduct", y = NULL, x="Proportion of spectra")+
+#     facet_grid(cols=vars(polarity)) + theme( panel.grid.minor.x = element_blank())
+# p_adduct_prop_global
+```
+
+
+```{r fig.height=5, fig.width=7}
+ms2pos <- merged_meta_sp|>dplyr::filter(adduct_norm_charge>0 & msLevel==2)
+ms2pos$adduct_fct <- fct_lump_n(ms2pos$adduct_norm, 9)|>fct_infreq()
+ms2pos$Source <- fct_infreq(ms2pos$Source)
+
+
+p_freqpos <- ggplot(ms2pos|>rename("Composition" = adduct_fct, "Database" = Source)) +
+    geom_mosaic(aes(x=Database, fill=Composition),  offset = 0.02) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "Adduct", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=90), axis.text.y = element_blank(), line = element_blank())
+p_freqpos
+    
+```
+
+```{r fig.height=5, fig.width=7}
+ms2neg <- merged_meta_sp|>dplyr::filter(adduct_norm_charge<0 & msLevel==2)
+ms2neg$adduct_fct <- fct_lump_n(ms2neg$adduct_norm, 9)|>fct_infreq()
+ms2neg$Source <- fct_infreq(ms2neg$Source)
+
+
+p_freqneg <- ggplot(ms2neg|>rename("Composition" = adduct_fct, "Database" = Source)) +
+    geom_mosaic(aes(x=Database, fill=Composition),  offset = 0.02) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "Adduct", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=90), axis.text.y = element_blank(), line = element_blank())
+p_freqneg
+    
+```
+
+```{r fig.height=5, fig.width=7}
+ms2neg <- merged_meta_sp|>dplyr::filter(adduct_norm_charge<0 & msLevel==2)
+ms2neg$adduct_fct <- fct_lump_n(ms2neg$adduct_norm, 9)|>fct_infreq()
+ms2neg$Source <- fct_infreq(ms2neg$Source)
+
+
+p_freqneg <- ggplot(ms2neg|>rename("Composition" = adduct_fct, "Database" = Source)) +
+    geom_mosaic(aes(x=Database, fill=Composition),  offset = 0.02) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "Adduct", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=90), axis.text.y = element_blank(), line = element_blank())
+p_freqneg
+    
+```
+
+
+```{r}
+p_adductdepth <- ggplot(merged_meta_sp|>filter(!is.na(InChIKey))|>group_by(Source,InChIKey)|>summarize(n=length(unique(adduct_norm)))) +
+    geom_boxplot(aes(x=n,y=Source, fill =Source, color=Source), alpha=0.7) + xlab("Number of adducts per structure") + theme_minimal()
+p_adductdepth
+```
+
+```{r}
+p_iondepth <- ggplot(merged_meta_sp|>filter(!is.na(InChIKey))|>group_by(Source,InChIKey)|>summarize(n=length(unique(sign(adduct_norm_charge))))) +
+    geom_bar(aes(y=Source, fill =n), alpha=0.7) + xlab("Number of ion modes per structure") + theme_minimal()
+p_iondepth
+
+```
+
+## MS level
+
+
+```{r fig.height=5, fig.width=5}
+msnpos <- merged_meta_sp|>dplyr::filter(adduct_norm_charge>0 & msLevel>2)
+msnpos$adduct_fct <- fct_lump_n(msnpos$adduct_norm, 9)|>fct_infreq()
+msnpos$Source <- fct_infreq(msnpos$Source)
+
+
+ggplot(msnpos|>rename("Composition" = adduct_fct, "Database" = Source)) +
+    geom_mosaic(aes(x=Database, fill=Composition),  offset = 0.05) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "Adduct", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=90), axis.text.y = element_blank(), line = element_blank())
+    
+```
+
+
+```{r fig.height=5, fig.width=7}
+merged_meta_sp$Source <- fct_infreq(merged_meta_sp$Source)
+merged_meta_sp$msLevel[merged_meta_sp$msLevel == ""] <- 2
+merged_meta_sp$msLevel[merged_meta_sp$msLevel == "n"] <- 3
+
+merged_meta_sp$msLevel_lab <- paste0("MS",merged_meta_sp$msLevel)
+ggplot(merged_meta_sp|>rename( "Database" = Source)) +
+    geom_mosaic(aes(x=Database, fill=msLevel_lab),  offset = 0.02) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "MS Level", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=90), axis.text.y = element_blank(), line = element_blank())
+    
+```
+
+```{r}
+merged_meta_sp$Source <- fct_infreq(merged_meta_sp$Source)|>fct_rev()
+merged_meta_sp$msLevel_lab<- fct_infreq(merged_meta_sp$msLevel_lab)|>fct_rev()
+p_mslevel <- ggplot(merged_meta_sp|>rename( "Database" = Source)) +
+    geom_bar(aes(y=Database, fill=msLevel_lab)) +
+    theme_minimal()+
+    scale_fill_paletteer_d(name = "MS Level", palette = "ggsci::nrc_npg")+
+    theme(axis.text.x = element_text(angle=0)) + xlab("Number of spectra")+ 
+    guides(fill = guide_legend(reverse = T))
+p_mslevel
+```
+
+```{r}
+p_coveragedepth <- ggplot(merged_meta_sp|>filter(!is.na(InChIKey))|>group_by(Source,InChIKey)|>summarize(n=n())) +
+    geom_boxplot(aes(x=n,y=Source), alpha=0.7, color = "#3C5488FF", fill="#8491B4FF",outliers = FALSE)+ scale_x_log10() + xlab("Number of spectra per structure") + theme_minimal()
+p_coveragedepth
+```
+
+
+```{r}
+ggplot(merged_meta_sp|>filter(!is.na(InChIKey))|>group_by(Source,InChIKey, msLevel)|>summarize(n=n())) +
+    geom_boxplot(aes(x=n,y=Source, fill = msLevel))+ scale_x_log10() + xlab("Number of spectra per structure") + theme_minimal()
+
+```
+
+```{r}
+ggplot(merged_meta_sp|>filter(!is.na(InChIKey) & msLevel == 2)|>group_by(Source,InChIKey, msLevel)|>summarize(n=n())) +
+    geom_boxplot(aes(x=n,y=Source, fill = msLevel))+ scale_x_log10() + xlab("Number of spectra per structure") + theme_minimal()
+
+```
+```{r}
+ggplot(merged_meta_sp|>filter(!is.na(InChIKey) & msLevel == 3)|>group_by(Source,InChIKey, msLevel)|>summarize(n=n())) +
+    geom_boxplot(aes(x=n,y=Source, fill = msLevel))+ scale_x_log10() + xlab("Number of spectra per structure") + theme_minimal()
+
+```
+
+```{r}
+meta_nist <- merged_meta_sp|>filter(Source == "NIST23" & !is.na(InChIKey))
+nist_nspec <- meta_nist|>group_by(InChIKey, adduct_norm, msLevel)|>summarize(n=n())
+summary(nist_nspec$n)
+hist(nist_nspec$n, breaks = 100)
+table(nist_nspec$msLevel, nist_nspec$n == 1)
+summary(nist_nspec$n[nist_nspec$msLevel == 2])
+
+```
+
+
+
+## Structural overlaps 
+
+
+```{r}
+db_meta <- read.csv("../results/database_identifiers.csv")
+```
+
+```{r}
+df_plot <- db_meta |> select(-SMILES)|>
+    mutate(present=1)|>
+    tidyr::pivot_wider(names_from = "Source", values_from = present, values_fill = 0) |> as.data.frame()
+```
+
+
+
+```{r}
+df_plot$n_libraries <- apply(df_plot[,2:15],1, sum)
+db_meta <- left_join(db_meta, df_plot[,c("InChIKey", "n_libraries")],"InChIKey")
+```
+
+```{r}
+db_meta$n_libraries_fct <- forcats::fct_collapse(as.factor(db_meta$n_libraries), "5 - 9" = c("5","6","7","8","9"), ">=10" = c("10","11","12","13"))
+db_meta$Source_fct <- forcats::fct_reorder(db_meta$Source, db_meta$n_libraries, function(x){sum(x==1)/length(x)})
+p_uniqueness <- ggplot(db_meta) + 
+    geom_bar(aes(y=Source_fct,fill=n_libraries_fct)) + theme_minimal()+
+    scale_fill_paletteer_d(name = "Number of\ndatabases", palette = "ggthemes::Tableau_20")+
+    xlab("Compounds") + ylab(NULL)
+p_uniqueness
+```
+
+
+## Assembling plots
+
+```{r fig.height=10, fig.width=12}
+(p_mslevel+labs(y=NULL) + p_coveragedepth+labs(y=NULL)) / (p_adduct_prop_global+theme(legend.position = "bottom") + p_uniqueness) +
+    plot_annotation(tag_levels = "A")
+```
+```{r fig.height=10, fig.width=12}
+plot_fig1 <- (p_mslevel+labs(y=NULL) +
+                  theme(axis.title = element_text(size=12), axis.text = element_text(size=11),
+                        legend.text = element_text(size=11), legend.title=element_text(size=12)) +
+                  p_uniqueness+ 
+                  theme(axis.title = element_text(size=12), axis.text = element_text(size=11), legend.text = element_text(size=11),
+                        legend.title=element_text(size=12))) / 
+    (p_adduct_prop_global+
+         theme(legend.position = "bottom")+ 
+         theme(axis.title = element_text(size=12),axis.text = element_text(size=11),legend.text = element_text(size=11),
+               legend.title=element_text(size=12)) +
+         p_coveragedepth+labs(y=NULL)+ 
+         theme(axis.title = element_text(size=12), axis.text = element_text(size=11), legend.text = element_text(size=11),
+               legend.title=element_text(size=12))) +
+    plot_annotation(tag_levels = "A",theme = theme(plot.tag = element_text(size=14)))
+plot_fig1
+```
+
+
+```{r}
+ggsave("../panels/Figure1_raw.png", plot_fig1, width = 12, height = 10, units = "in", dpi = 600)
+ggsave("../panels/Figure1_raw.svg", plot_fig1, width = 12, height = 10, units = "in", dpi = 600)
+
+
+```
+
+

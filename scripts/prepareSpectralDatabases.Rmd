@@ -1,0 +1,621 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+```{r}
+library(readxl)
+library(dplyr)
+library(Spectra)
+```
+
+# Molecular structure metadata (InChIKey, SMILES, etc.)
+
+## Source databases
+
+### NIST26
+```{r}
+nist26_meta <- read.delim("../data/NIST26/NIST26tandemHiRes_compounds.tsv") |> 
+    mutate("Source"="NIST26", InChIKey = substr(InChIKey, 1, 14))|>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all=TRUE)
+nist26_meta$SMILES[nist26_meta$SMILES == ""] <- NA #Set them to NA so they could be filled later on if possible
+```
+### MSnLib
+```{r}
+msnlib_meta <- read.csv("../data/MSnLib/merged_library.csv")|> 
+    mutate("Source"="MSnLib", InChIKey = substr(inchikey, 1, 14), SMILES = smiles) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all=TRUE)
+```
+
+### MzCloud
+```{r}
+mzcloud_files <- list.files("../data/mzCloud",recursive = T, pattern = "csv$", full.names = T)
+
+mzcloud_meta <- do.call(rbind, lapply(mzcloud_files, function(x){
+    print(x)
+    df <- read.delim(x, sep = ";") |> 
+        mutate("Source"="mzCloud", InChIKey = substr(compoundIdentifiers.inChIKey, 1, 14), SMILES=compoundIdentifiers.smiles) |>
+        select(InChIKey, Source, SMILES)
+    print(nrow(df))
+    return(df)
+})) |> distinct(InChIKey, .keep_all=TRUE)
+```
+
+### GNPS
+```{r}
+GNPS_meta <- read.csv("../data/GNPS/structure_data.csv")|> 
+    mutate("Source"="GNPS", InChIKey = substr(INCHIKEY, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all=TRUE)
+
+GNPS_syn_meta <- read.csv("../data/GNPS_Synthesis/structure_data.csv")|> 
+    mutate("Source"="GNPS Synthesis", InChIKey = substr(INCHIKEY, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all=TRUE)
+
+```
+
+### Enveda
+```{r}
+enveda_meta <- read.delim("../data/Enveda/ms2db_df.tsv")|> 
+    mutate("Source"="Enveda", InChIKey = substr(INCHIKEY, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+
+```
+
+### METLIN
+
+```{r}
+metlin_meta <- read.csv("../data/METLIN/structure_metadata.csv")|> 
+    mutate("Source"="METLIN", InChIKey = substr(InChIKey, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+
+### MSDIAL
+
+```{r}
+msdial_meta <- read.csv("../data/MSDIAL/compound_metadata.csv")|> 
+    mutate("Source"="MSDIAL", InChIKey = substr(inchikey, 1, 14), SMILES=smiles) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+
+### MassBank
+
+```{r}
+massbank_meta <- read.csv("../data/MassBank/compound_metadata.csv")|> 
+    mutate("Source"="MassBank", InChIKey = substr(InChIKey, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+
+### MoNA
+
+```{r}
+mona_meta <- read.csv("../data/MONA/MONA_structuredata.csv")|> 
+    mutate("Source"="MoNA", InChIKey = substr(InChIKey, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+
+### HMDB
+
+```{r}
+hmdb_meta <- read.csv("../data/HMDB/spectra_compound_metadata.csv")|>
+    mutate("Source"="HMDB", InChIKey = substr(inchikey, 1, 14), SMILES=smiles) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+
+
+### Spectraverse
+```{r}
+spectraverse_meta <- read.csv("../data/Spectraverse/spectraverse-1.0.2.csv")|> 
+    mutate("Source"="Spectraverse", InChIKey = substr(INCHIKEY, 1, 14)) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+### MassSpecGym
+```{r}
+massspecgym_meta <- read.csv("../data/MassSpecGym/MassSpecGym_all_data.csv") |>
+    mutate("Source"="MassSpecGym", InChIKey = substr(inchikey, 1, 14), SMILES = smiles) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct(InChIKey, .keep_all = TRUE)
+```
+### NPLIB
+```{r}
+nplib_meta <- read.csv("../data/NPLIB1/structure_meta.csv") |>
+    mutate("Source"="NPLIB1", InChIKey = substr(inchikey, 1, 14), SMILES = smiles) |>
+    select(InChIKey, Source, SMILES) |> 
+    distinct()
+```
+
+
+## Create merged tables
+
+```{r}
+all_meta <- rbind(nist26_meta,
+                  msnlib_meta,
+                  mzcloud_meta,
+                  GNPS_meta,
+                  GNPS_syn_meta,
+                  enveda_meta,
+                  metlin_meta,
+                  msdial_meta,
+                  massbank_meta,
+                  mona_meta,
+                  hmdb_meta,
+                  spectraverse_meta,
+                  massspecgym_meta,
+                  nplib_meta)
+global_meta <- data.frame("InChIKey" = unique(all_meta$InChIKey), source = "Global")
+write.csv(all_meta, "../results/database_identifiers.csv", row.names = F)
+write.csv(global_meta, "../results/global_identifiers.csv", row.names = F)
+
+```
+
+```{r}
+length(unique(all_meta$InChIKey))
+```
+
+
+## Match Classyfire metadata to the global spectral database
+
+
+```{r}
+classyfire_mappings <- read.delim("../data/ClassyfireMapping/classyfire.v4.tsv")
+classyfire_mappings$inchikey_14chr <- substring(classyfire_mappings$inchikey, 1, 14)
+classyfire_mappings <- dplyr::rename(classyfire_mappings, smiles_cf = smiles)
+classyfire_dict <- read.delim("../data/ClassyfireMapping/chemont_dictionary.tsv")
+```
+
+```{r}
+global_meta <- left_join(global_meta, classyfire_mappings, by = c("InChIKey"= "inchikey_14chr"),multiple = "first")
+```
+
+
+```{r}
+global_meta$clean_chemont <- lapply(global_meta$chemont_tree_json, function(x){
+   gsub("\\[", "", x) |> gsub(pattern = "\\]", replacement = "") |> strsplit(split = ",") |> unlist()
+})
+```
+
+```{r}
+cf_names <- classyfire_dict$name
+names(cf_names) <- classyfire_dict$numeric_id |> as.character()
+```
+
+
+```{r}
+global_meta$chemont_names <- lapply(global_meta$clean_chemont, function(x){cf_names[x]})
+```
+
+```{r}
+global_meta$kingdom <- sapply(global_meta$chemont_names, function(x){x[1]})
+global_meta$superclass <- sapply(global_meta$chemont_names, function(x){x[2]})
+global_meta$class <- sapply(global_meta$chemont_names, function(x){x[3]})
+global_meta$subclass <- sapply(global_meta$chemont_names, function(x){x[4]})
+global_meta$direct_parent <- sapply(global_meta$chemont_names, function(x){x[5]})
+
+```
+
+```{r}
+global_meta <- global_meta |> dplyr::select(!c(clean_chemont, chemont_names, chemont_tree_json, chemont_other_json))
+write.csv(global_meta,
+          file = "../results/spectra_database_classyfire.csv")
+```
+
+
+# Spectral metadata (CE, adducts, etc.)
+
+##Source databases 
+
+### NIST26 -> NIST23
+
+NIST26 info was unavailable, so **only** for this specific instance we use NIST23
+
+```{r}
+if(file.exists("../../ReviewSpectralDatabases_private/nist23_metadata_sp.csv")){
+    nist23_meta_sp <- read.csv("../../ReviewSpectralDatabases_private/nist23_metadata_sp.csv")|>
+    mutate(Source="NIST23", InChIKey = substr(inchikey, 1, 14))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+} else {
+    nist23_meta_sp <- NULL
+}
+```
+
+### MSnLib
+
+```{r}
+msnlib_meta_sp <- read.csv("../data/MSnLib/Zenodo_v8/spectra_metadata.csv")|>
+    mutate("Source"="MSnLib", InChIKey = substr(inchikey, 1, 14))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+```
+
+### MzCloud
+
+Unfortunately for MzCloud we don't have the specifics about adduct frequencies, MSn level, etc. 
+But we do have numbers for the total number of positive and negative ionization mode spectra (of any MS level) in their database. This includes lots of MS3 and MS4 spectra, which increases the depth of the coverage.
+
+```{r}
+library(dplyr)
+mzcloud_files <- list.files("../data/mzCloud",recursive = T, pattern = "csv$", full.names = T)
+
+mzcloud_meta_sp <- do.call(rbind, lapply(mzcloud_files, function(x){
+    print(x)
+    df <- read.delim(x, sep = ";") |> 
+        mutate("Source"="mzCloud",
+               InChIKey = substr(compoundIdentifiers.inChIKey, 1, 14),
+               SMILES=compoundIdentifiers.smiles,
+               count_positive = as.numeric(Spectra.Positive.Count),
+               count_negative = as.numeric(Spectra.Negative.Count)) |>
+        select(InChIKey, Source, count_positive, count_negative)
+    return(df)
+})) |> 
+    group_by(InChIKey, Source) |>
+    summarize(count_positive = sum(count_positive),
+              count_negative = sum(count_negative)) |>
+    filter(!is.na(count_positive))
+
+```
+
+
+### GNPS
+
+```{r}
+GNPS_meta_sp <- read.csv("../data/GNPS/spectra_data.csv")|>
+    mutate(Source="GNPS", InChIKey = substr(INCHIKEY, 1, 14),
+           polarity = ifelse(toupper(IONMODE) == "POSITIVE", 1, -1),
+           adduct = ADDUCT,
+           msLevel = as.numeric(MSLEVEL))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+GNPS_syn_meta_sp <- read.csv("../data/GNPS_Synthesis/spectra_data.csv")|>
+    mutate(Source="GNPS Synthesis", InChIKey = substr(INCHIKEY, 1, 14),
+           polarity = ifelse(toupper(IONMODE) == "POSITIVE", 1, -1),
+           adduct = ADDUCT,
+           msLevel = as.numeric(MSLEVEL))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+```
+
+### Enveda
+
+```{r}
+enveda_meta_sp <- read.delim("../data/Enveda/ms2db_df.tsv") |> 
+    mutate("Source"="Enveda", InChIKey = substr(INCHIKEY, 1, 14), msLevel=2) |>
+    dplyr::rename(precursorMz=PEPMASS, polarity=CHARGE, adduct=ADDUCT)|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+
+```
+
+### METLIN
+
+```{r}
+metlin_meta_sp <- read.csv("../data/METLIN/spectra_metadata.csv") |>
+    mutate(Source="METLIN", InChIKey = substr(InChIKey, 1, 14),
+           polarity = ifelse(mode == "+", 1, -1),precursorMz=precursor, msLevel=2) |>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+```
+
+### MSDIAL
+
+```{r}
+msdial_meta_sp <- read.csv("../data/MSDIAL/spectra_metadata.csv")|>
+    mutate(Source="MSDIAL", InChIKey = substr(inchikey, 1, 14), polarity = ifelse(polarity==1, 1, -1))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+```
+
+### MassBank
+
+```{r}
+massbank_meta_sp <- read.csv("../data/MassBank/spectra_metadata.csv")|>
+    mutate(Source="MassBank", InChIKey = substr(InChIKey, 1, 14))|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+```
+
+### MoNA
+
+```{r}
+mona_meta_sp <- read.csv("../data/MONA/MONA_spectradata.csv")|>
+    mutate(Source="MoNA", InChIKey = substr(InChIKey, 1, 14), polarity=ifelse(Ion_mode=="P", 1, -1),
+           adduct=Precursor_type, msLevel=2)|>
+    select(Source, InChIKey, polarity, adduct, precursorMz, msLevel)
+
+```
+
+### HMDB
+
+```{r}
+hmdb_meta_sp <- read.csv("../data/HMDB/spectra_metadata.csv")|>
+    mutate("Source"="HMDB", InChIKey = substr(inchikey, 1, 14), msLevel=2,
+           polarity = ifelse(charge == "Positive", 1, -1), precursorMz=adduct_mass)|>
+    select(Source, InChIKey, adduct, polarity, precursorMz, msLevel)
+```
+
+### Spectraverse
+
+```{r}
+spectraverse_meta_sp <- read.csv("../data/Spectraverse/spectraverse-1.0.2.csv") |>
+    mutate(Source="Spectraverse", InChIKey = substr(INCHIKEY, 1, 14),
+           polarity=ifelse(IONMODE == "positive",1,-1),
+           adduct=ADDUCT, precursorMz=PARENT_MASS, msLevel=MS_LEVEL, )|>
+    select(Source, InChIKey, adduct, polarity, precursorMz, msLevel)
+```
+
+### MassSpecGym
+
+```{r}
+massspecgym_meta_sp <- read.csv("../data/MassSpecGym/MassSpecGym_all_data.csv")|>
+    mutate(Source = "MassSpecGym", polarity=1, msLevel=2,
+           InChIKey = substr(inchikey, 1, 14), precursorMz = parent_mass)|>
+    select(Source, InChIKey, adduct, polarity, precursorMz, msLevel)
+```
+
+### NPLIB1
+
+```{r}
+nplib_meta_sp <- read.csv("../data/NPLIB1/spectra_meta.csv")|>
+    mutate(Source="NPLIB1",  InChIKey = substr(inchikey, 1, 14), precursorMz=precursor_mz)|>
+    select(Source, InChIKey, adduct, polarity, precursorMz, msLevel)
+```
+
+##Create merged table
+```{r}
+merged_meta_sp <- rbind(
+    nist23_meta_sp,
+    msnlib_meta_sp,
+    GNPS_meta_sp,
+    GNPS_syn_meta_sp,
+    enveda_meta_sp,
+    metlin_meta_sp,
+    msdial_meta_sp,
+    massbank_meta_sp,
+    mona_meta_sp,
+    hmdb_meta_sp,
+    spectraverse_meta_sp,
+    massspecgym_meta_sp,
+    nplib_meta_sp
+)
+```
+
+```{r}
+merged_meta_sp$msLevel <- gsub("^MS", "", merged_meta_sp$msLevel)
+
+```
+
+Clean up adducts a little bit: different namings for the same adduct type make it difficult to get 
+relevant plots afterwards:
+
+```{r}
+adduct_counts <- merged_meta_sp |> group_by(adduct) |>summarize(n=n())|>arrange(-n) 
+adduct_counts
+```
+
+```{r}
+#write.csv(adduct_counts, "adduct_counts.csv")
+```
+
+
+```{r}
+## ---------------------------------------------------------------------------
+## Adduct label harmonisation
+## Base R only. Rules are applied in ordered, named steps so each one can be
+## switched off or edited on its own.
+##
+## Canonical form produced:   [<k>M<+terms><-terms><+isotopes>]<z><sign>
+##   e.g. [M+H]+   [2M-H]-   [M+H-H2O]+   [M+FA-H]-   [M+2H]2+   [M+H+2i]+
+## ---------------------------------------------------------------------------
+
+## ---- Editable dictionaries (token BODY only; sign and multiplier are kept) --
+## Neutral additions ("+X"): synonyms -> canonical token
+syn_add_neutral <- c(
+  HCOOH = "FA",  CH2O2 = "FA",  H2CO2 = "FA",  FA = "FA",
+  CH3COOH = "HAc", C2H4O2 = "HAc", HAc = "HAc", Hac = "HAc", AcOH = "HAc", HOAc = "HAc",
+  CH3CN = "ACN", C2H3N = "ACN",  MeCN = "ACN",  ACN = "ACN",
+  CH3OH = "MeOH", CH4O = "MeOH", MeOH = "MeOH",
+  NH3 = "NH3",   H3N = "NH3"
+)
+## Anionic additions ("+X" written as the already-deprotonated species):
+## rewritten as acid + (-H) so they merge with the "[M+FA-H]-" / "[M+HAc-H]-" style
+syn_add_anion <- c(
+  HCOO = "FA", CHO2 = "FA", CHOO = "FA", HCO2 = "FA", COOH = "FA", formate = "FA", Formate = "FA",
+  CH3COO = "HAc", C2H3O2 = "HAc", OAc = "HAc", Oac = "HAc", AcO = "HAc",
+  acetate = "HAc", Acetate = "HAc"
+)
+## Multiples of water written as one formula (H4O2, H6O3, ...) are rewritten by a
+## regex rule in the main loop:  ^H(2k)O(k)$  ->  k x H2O
+
+## Formal charge carried by a token body, used to infer / check the charge.
+## (Bodies not listed here count as neutral: FA, HAc, ACN, H2O, C2H4O2, ...)
+q_pos <- c(H = 1, Na = 1, K = 1, Li = 1, NH4 = 1, Ca = 2)   # as "+body"
+q_neg <- c(Cl = -1, Br = -1, OH = -1)                        # as "+body"
+
+## Optional, semantic (not purely notational): treat [Cat..]/[Anion..] as [M..]
+cat_anion_to_M <- FALSE
+
+## ---- Step 1-2: whitespace + strict structural parse --------------------------
+## prefix  = optional multiplier + M          (2M, 3M, M)
+## terms   = run of  +/- [n] species          (+H, -H2O, +2Na, -2H2O, +2i ...)
+## charge  = optional  [n]+  /  [n]-  /  ++  /  --   after the bracket
+## trailing * or . (radical dot) is dropped
+rx_parse <- paste0(
+  "^[\\[(]?",                                   # optional opening [ or (
+  "(\\d*(?:M|Cat|Anion))",                      # 1: prefix
+  "((?:[+-]\\d*[A-Za-z][A-Za-z0-9]*)*)",        # 2: terms
+  "[\\])]?",                                    # optional closing ] or )
+  "(\\d*[+-]{1,2})?",                           # 3: charge as written
+  "[\\])]?[*.]?$"                                # stray closing bracket / radical marker
+)
+rx_term <- "[+-]\\d*[A-Za-z][A-Za-z0-9]*"
+
+## ---- charge helpers -----------------------------------------------------------
+parse_charge <- function(ch) {            # "2+" -> 2, "-" -> -1, "--" -> -2, NA -> NA
+  out <- rep(NA_real_, length(ch))
+  ok  <- !is.na(ch) & nzchar(ch)
+  d   <- sub("^(\\d*).*$", "\\1", ch[ok])
+  s   <- sub("^\\d*([+-]+)$", "\\1", ch[ok])
+  mag <- ifelse(nzchar(d), as.numeric(d), nchar(s))   # "++" -> 2, "+" -> 1
+  out[ok] <- ifelse(substr(s, 1, 1) == "+", mag, -mag)
+  out
+}
+fmt_charge <- function(z) ifelse(abs(z) == 1, ifelse(z > 0, "+", "-"),
+                                 paste0(abs(z), ifelse(z > 0, "+", "-")))
+
+
+## ---- token helper: merge repeats, then canonical order --------------------------
+## "-H2O-H2O" -> "-2H2O";  "+Na+H" -> "+H+Na";  "-H2O-H" -> "-H-H2O"
+## order: additions (alphabetical, C-locale) | losses ("H" first, then alphabetical) | isotope offsets
+merge_sort_tokens <- function(tok) {
+  if (!nrow(tok)) return(tok)
+  mu   <- ifelse(nzchar(tok[, 2]), as.numeric(tok[, 2]), 1)
+  k    <- paste(tok[, 1], tok[, 3])
+  tot  <- unname(tapply(mu, k, sum)[k])
+  keep <- !duplicated(k)
+  tok  <- tok[keep, , drop = FALSE]; tot <- tot[keep]
+  tok[, 2] <- ifelse(tok[, 3] == "i", as.character(tot),
+                     ifelse(tot == 1, "", as.character(tot)))
+  g  <- ifelse(tok[, 3] == "i", 3, ifelse(tok[, 1] == "+", 1, 2))
+  h  <- ifelse(g == 2 & tok[, 3] == "H", 0, 1)      # bare "-H" leads the losses
+  tok[order(g, h, tok[, 3], method = "radix"), , drop = FALSE]
+}
+
+## ---- main routine ------------------------------------------------------------
+normalize_adduct <- function(x) {
+  x <- gsub("\\s+", "", x)                      # Step 1: "[M + H]+" -> "[M+H]+"
+  x[!nzchar(x)] <- NA_character_
+  slash <- !is.na(x) & grepl("/", x, fixed = TRUE)   # two annotations in one cell
+  m  <- regmatches(x, regexec(rx_parse, x, perl = TRUE))
+  ok <- lengths(m) == 4 & !slash
+
+  label  <- rep(NA_character_, length(x))
+  status <- ifelse(is.na(x), "missing", ifelse(slash, "ambiguous_slash", "unparsed"))
+  z_calc <- rep(NA_real_, length(x))
+
+  for (i in which(ok)) {
+    prefix <- m[[i]][2]; terms <- m[[i]][3]; z_in <- parse_charge(m[[i]][4])
+    if (cat_anion_to_M) prefix <- sub("^(\\d*)(Cat|Anion)$", "\\1M", prefix)
+
+    # Step 3: tokenise terms, normalise each token
+    tk <- regmatches(terms, gregexpr(rx_term, terms, perl = TRUE))[[1]]
+    sg <- substr(tk, 1, 1)
+    mu <- sub("^[+-](\\d*).*$", "\\1", tk)
+    bd <- sub("^[+-]\\d*", "", tk)
+    out <- list()
+    for (j in seq_along(tk)) {
+      b <- bd[j]
+      if (sg[j] == "+" && b %in% names(syn_add_anion)) {          # +HCOO -> +FA -H
+        out[[length(out) + 1]] <- c("+", mu[j], unname(syn_add_anion[b]))
+        out[[length(out) + 1]] <- c("-", mu[j], "H")
+        next
+      }
+      if (sg[j] == "+" && b %in% names(syn_add_neutral)) b <- unname(syn_add_neutral[b])
+      if (grepl("^H[0-9]+O[0-9]+$", b)) {                         # -H4O2 -> -2H2O
+        h <- as.numeric(sub("^H([0-9]+)O([0-9]+)$", "\\1", b))
+        o <- as.numeric(sub("^H([0-9]+)O([0-9]+)$", "\\2", b))
+        if (o > 1 && h == 2 * o) {
+          mu[j] <- as.character(o * ifelse(nzchar(mu[j]), as.numeric(mu[j]), 1)); b <- "H2O"
+        }
+      }
+      if (b == "i")  mu[j] <- ifelse(nzchar(mu[j]), mu[j], "1")   # "+i" -> "+1i"
+      out[[length(out) + 1]] <- c(sg[j], mu[j], b)
+    }
+    tok <- if (length(out)) do.call(rbind, out) else matrix(character(), 0, 3)
+
+    # Step 4: charge-implied repair of acid adducts, "[M+FA]-" -> "[M+FA-H]-"
+    if (!is.na(z_in) && z_in < 0 && nrow(tok) &&
+        any(tok[, 1] == "+" & tok[, 3] %in% c("FA", "HAc")) &&
+        !any(tok[, 1] == "-" & tok[, 3] == "H"))
+      tok <- rbind(tok, c("-", "", "H"))
+
+    # Step 5: merge repeated tokens and put the rest in canonical order
+    tok <- merge_sort_tokens(tok)
+    core <- paste0(prefix, paste0(tok[, 1], tok[, 2], tok[, 3], collapse = ""))
+
+    # Step 6: composition-identical respellings (token-boundary aware)
+    core <- gsub("\\+NH3\\+H(?![A-Za-z0-9])", "+NH4", core, perl = TRUE)
+    core <- gsub("\\+H\\+NH3(?![A-Za-z0-9])", "+NH4", core, perl = TRUE)
+    core <- gsub("\\+H2O-H(?![A-Za-z0-9])", "+OH", core, perl = TRUE)   # [M+H2O-H]- == [M+OH]-
+    core <- sub("^M-e$", "M", core)                  # [M-e]+ is the radical cation
+    z_e  <- if (identical(m[[i]][3], "-e") && is.na(z_in)) 1 else NA
+
+    # Step 7: formal charge implied by the tokens
+    tk2 <- regmatches(core, gregexpr(rx_term, core, perl = TRUE))[[1]]
+    q <- if (grepl("Cat$", prefix)) 1 else if (grepl("Anion$", prefix)) -1 else 0
+    for (t in tk2) {
+      s <- ifelse(substr(t, 1, 1) == "+", 1, -1)
+      d <- sub("^[+-](\\d*).*$", "\\1", t); d <- ifelse(nzchar(d), as.numeric(d), 1)
+      b <- sub("^[+-]\\d*", "", t)
+      if (s == 1 && b %in% names(q_pos)) q <- q + d * q_pos[[b]]
+      if (s == 1 && b %in% names(q_neg)) q <- q + d * q_neg[[b]]
+      if (s == -1 && b == "H")           q <- q - d
+    }
+    z_calc[i] <- q
+
+    # Step 8: final charge (use stated; infer when missing) and reassembly
+    z <- z_in
+    st <- "ok"
+    if (is.na(z)) {
+      z  <- if (!is.na(z_e)) z_e else q
+      st <- if (z == 0) "charge_unknown" else "charge_inferred"
+    } else if (q != 0 && q != z) {
+      st <- "charge_mismatch"
+    }
+    if (z != 0) { label[i] <- paste0("[", core, "]", fmt_charge(z)); status[i] <- st }
+    else        { status[i] <- "charge_unknown" }
+  }
+  data.frame(input = x, adduct_norm = label, status = status,
+             z_from_terms = z_calc, stringsAsFactors = FALSE)
+}
+
+## ---- apply + audit -------------------------------------------------------------
+if (sys.nframe() == 0) {
+  d   <- adduct_counts
+  res <- cbind(d[, c("adduct", "n")], normalize_adduct(d$adduct)[, -1])
+
+  cat("unique raw labels        :", length(unique(res$adduct)), "\n")
+  cat("unique normalised labels :", length(unique(na.omit(res$adduct_norm))), "\n")
+  cat("rows by status:\n"); print(tapply(res$n, res$status, sum))
+
+  collapsed <- aggregate(n ~ adduct_norm, res, sum)
+  collapsed <- collapsed[order(-collapsed$n), ]
+}
+```
+
+```{r}
+add_normalized_adduct <- function(df, col = "adduct", new_col = "adduct_norm",
+                                  add_status = FALSE, add_charge=TRUE) {
+  stopifnot(col %in% names(df))
+  u   <- unique(df[[col]])                    # normalise unique labels only
+  res <- normalize_adduct(u)
+  idx <- match(df[[col]], u)
+  df[[new_col]] <- res$adduct_norm[idx]
+  if (add_status) df[[paste0(new_col, "_status")]] <- res$status[idx]
+  if (add_charge) df[[paste0(new_col, "_charge")]] <- res$z_from_terms[idx]
+  df
+}
+
+merged_meta_sp <- add_normalized_adduct(merged_meta_sp, add_charge=TRUE)                                   # adds adduct_norm
+
+```
+
+We have to save it in a private folder since it contains NIST23 spectral metadata:
+
+```{r}
+write.csv(merged_meta_sp, "../../ReviewSpectralDatabases_private/all_spectral_db_metadata.csv")
+```
+
+However, open-licensed databases are alright to share:
+```{r}
+write.csv(merged_meta_sp[!(merged_meta_sp$Source %in% c("NIST23", "NIST26", "METLIN", "mzCloud")),], "../results/open_spectral_db_metadata.csv")
+
+```
+

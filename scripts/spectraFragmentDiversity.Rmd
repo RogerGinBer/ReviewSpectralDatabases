@@ -1,0 +1,411 @@
+---
+title: ''
+author: "RogerGB"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(Spectra)
+library(MsBackendMgf)
+library(dplyr)
+library(ggplot2)
+library(paletteer)
+library(ggpp)
+```
+```{r}
+entropy_log2 <- function(df, normalize=FALSE){
+    n <- df$n
+    ent <- -sum(n/sum(n) * log2(n/sum(n)))
+    if(normalize) return(ent/log2(nrow(df)))
+    else return(ent)
+}
+```
+
+
+```{r}
+gnps_syn <- readRDS("../data/GNPS_Synthesis/spectraObject_GNPSsynth.rds") 
+gnps <- readRDS("../data/GNPS/spectraObject_GNPS.rds")
+massbank <- readRDS("../data/MassBank/spectra_object.rds")
+msdial <- readRDS("../data/MSDIAL/spectra_object.rds")
+mona <- readRDS("../data/MONA/26062026/spectra_object.rds")
+nplib <- readRDS("../data/NPLIB1/spectra_object.rds")
+nist23 <- readRDS("../../Databases/NIST23/NIST23_SpectraObject.rds")|>filterMsLevel(2)|>applyProcessing()
+enveda <- readRDS("../data/Enveda/spectra_object.rds")
+msnlib <- readRDS("../data/MSnLib/Zenodo_v8/spectra_object.rds")
+msnlib <- msnlib[msnlib$MSLEVEL == 2]
+spectraverse <- readRDS("../data/Spectraverse/spectra_object.rds")
+massspecgym <- readRDS("../data/MassSpecGym/spectra_object.rds")
+metlin <- readRDS("../../IvanArchive/faizan_model/spectra_object.rds")
+
+gnps_syn$db_source <- "GNPS Synthesis"
+gnps$db_source <- "GNPS"
+massbank$db_source <- "MassBank"
+msdial$db_source <- "MSDIAL"
+mona$db_source <- "MoNA"
+nplib$db_source <- "NPLIB1"
+nist23$db_source <- "NIST23"
+enveda$db_source <- "Enveda"
+msnlib$db_source <- "MSnLib"
+spectraverse$db_source <- "Spectraverse"
+massspecgym$db_source <- "MassSpecGym"
+metlin$db_source <- "METLIN"
+```
+
+```{r}
+top_n_peaks <- function(x, n = 10, ...) {
+  rank(-x, ties.method = "first") <= n
+}
+
+fragment_distribution_from_spectra <- function(sp, int_threshold=0.5){
+    sp <- sp |> 
+    scalePeaks(by = max) |>      # base peak -> 1
+    filterIntensity(intensity = int_threshold * 1e-2  )|> # value in % -> 0.01%
+    filterIntensity(intensity = top_n_peaks, n=50)|>
+    applyProcessing()
+    fragment_df <- data.frame(mz=unlist(mz(sp))|>round(2))
+    n_spec <- length(sp)
+    fragment_counts <- fragment_df|>
+        group_by(mz)|>
+        summarize(n=n(), f = n()/n_spec*100)|>
+        arrange(-n)|>
+        mutate(rank = seq_along(unique(fragment_df$mz)), db_source = sp$db_source[1])
+    return(fragment_counts)
+}
+```
+
+```{r}
+distribution_df <- do.call(rbind, 
+        lapply(
+            list(gnps, gnps_syn, massbank, msdial, mona, nplib, nist23,
+                 enveda, msnlib, spectraverse, massspecgym, metlin),
+            fragment_distribution_from_spectra
+        ))
+```
+```{r}
+top_50_db <- distribution_df|>dplyr::filter(rank <= 50)
+top_50_global <- distribution_df|>
+    group_by(mz) |> 
+    summarize(n=sum(n)) |> 
+    arrange(-n)
+top_50_global$rank <- seq(nrow(top_50_global))
+top_50_global$db_source <- "Global"
+top_50_global$f <- top_50_global$n / sum(lengths(list(gnps, gnps_syn, massbank, msdial, mona, nplib, nist23,
+                 enveda, msnlib, spectraverse, massspecgym, metlin))) * 100
+top_50_global <- top_50_global |> filter(rank<=50)
+
+top_50_all <- rbind(top_50_global[,c("mz", "n", "f", "rank", "db_source")], 
+      top_50_db[,c("mz", "n", "f", "rank", "db_source")]
+      )
+write.csv(top_50_all, "../results/SupplementaryFile3_top50_fragments.csv")
+```
+
+
+```{r}
+zipf_plot <- ggplot(distribution_df) + 
+    geom_line(aes(x=rank, y=f, color=db_source), linewidth = 0.8, alpha=0.7)+
+    scale_y_log10(labels = scales::label_comma(trim = TRUE, drop0trailing = TRUE,accuracy = NULL,scipen = 999, suffix="%"),breaks=c(1e-4,1e-3,1e-2,1e-1,1e0,1e1,1e2)) +
+    scale_x_log10(labels = scales::label_comma(), breaks = 10^seq(0,5))+
+    scale_color_paletteer_d("ggsci::category20_d3")+
+    # scale_color_manual(values = c('#e6194B', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#42d4f4', '#f032e6', '#fabed4', '#469990', '#dcbeff', '#9A6324', '#a9a9a9', '#800000', '#aaffc3', '#000075',  '#ffffff', '#000000'))+
+    ylab("Fragment frequency (%)")+
+    xlab("Frequency rank")+
+    labs(color="Database")+
+    guides(color = guide_legend(override.aes = list(linewidth = 3)))+
+    theme_minimal()
+zipf_plot
+```
+```{r}
+ggplot(distribution_df|>filter(rank<=300)) + 
+    geom_line(aes(x=rank, y=f, color=db_source), linewidth = 0.8, alpha=0.6)+
+    scale_y_log10(labels = scales::label_comma(suffix="%")) +
+    scale_x_continuous(labels = scales::label_comma())+
+    ylab("Fragment frequency (%)")+
+    xlab("Frequency rank")+
+    labs(color="Database")+
+    theme_minimal()
+```
+
+```{r}
+ggplot(distribution_df|>filter(rank<=1000)) + 
+    geom_line(aes(x=rank, y=f, color=db_source), linewidth = 0.8, alpha=0.6)+
+    scale_y_log10(labels = scales::label_comma(suffix="%"),breaks=c(1e-4,1e-3,1e-2,1e-1,1e0,1e1,1e2), limits=c(0.1,100)) +
+    scale_x_log10(labels = scales::label_comma(), breaks = 10^seq(0,5))+
+    ylab("Fragment frequency (%)")+
+    xlab("Frequency rank")+
+    labs(color="Database")+
+    theme_minimal()
+
+```
+
+```{r}
+ggplot(distribution_df|>filter(rank<=1000)) + 
+    geom_point(aes(x=rank, y=f, color=log10(mz)|>round(1)), alpha=0.6)+
+    scale_y_log10(labels = scales::label_comma(suffix="%"),breaks=c(1e-4,1e-3,1e-2,1e-1,1e0,1e1,1e2), limits=c(0.1,100)) +
+    ylab("Fragment frequency (%)")+
+    xlab("Frequency rank")+
+    labs(color="Database")+
+        scale_color_paletteer_c("scico::roma",labels=c("30","100","300","1000"), breaks=c(1.5,2,2.5,3))+
+    theme_minimal()
+```
+
+
+```{r}
+library(dplyr)
+cumulative_df <- distribution_df|>
+    group_by(db_source)|>
+    summarize(cumulative_f = cumsum(n)/sum(n), mz=mz, rank=rank)
+
+milestone_df <- cumulative_df|>
+    group_by(db_source)|>
+    summarize(`25%` = rank[which.min(abs(cumulative_f-0.25))],
+              `50%` = rank[which.min(abs(cumulative_f-0.50))],
+              `75%`= rank[which.min(abs(cumulative_f-0.75))])|>
+    arrange(`25%`)|>dplyr::rename(DB=db_source)|>
+    reshape2::melt()
+```
+
+```{r}
+milestone_df$DB <- fct_reorder(milestone_df$DB, milestone_df$value)
+fig_cumulative_milestone <- ggplot(milestone_df)+
+    geom_col(aes(y=DB, x=value,group = variable,fill=variable), position = "dodge")+
+    scale_x_continuous(n.breaks = 6)+
+    scale_fill_brewer(palette = "Set2", labels=c(expression(R[25]), expression(R[50]), expression(R[75])))+
+    ylab(NULL)+labs(fill=NULL)+xlab("Unique m/z fragments")+
+    theme_minimal()+theme(legend.text = element_text(size=11), legend.position = "bottom")
+fig_cumulative_milestone
+```
+
+
+```{r fig.width=8, fig.height=6}
+# annotate("table_npc",label=milestone_df, npcx=0.02, npcy = 1, size=2.5)
+fig_cumulativefreq <- ggplot(cumulative_df)+geom_line(aes(x=rank,y=cumulative_f*100, color=db_source), alpha=0.8, linewidth = 0.75)+
+    labs(color="Database")+
+    ylab("Cumulative fraction of observations")+
+    xlab("Top frequent fragments")+
+    scale_color_paletteer_d("ggsci::category20_d3")+
+        # scale_color_manual(values = c('#e6194B', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#42d4f4', '#f032e6', '#fabed4', '#469990', '#dcbeff', '#9A6324', '#a9a9a9', '#800000', '#aaffc3', '#000075',  '#ffffff', '#000000'))+
+    scale_y_continuous(labels = scales::label_comma(suffix="%"))+
+    scale_x_log10(labels = scales::label_comma(), breaks = 10^seq(0,5))+
+        guides(color = guide_legend(override.aes = list(linewidth = 3)))+
+    theme_minimal()+theme(legend.position = "none")
+fig_cumulativefreq
+```
+
+
+```{r}
+distribution_df$log_rank <- log10(distribution_df$rank)|>floor()
+
+rank_avg_df <- distribution_df|>
+    group_by(db_source, log_rank)|>
+    summarize(avg_f = mean(f))
+```
+
+```{r}
+ggplot(rank_avg_df|>filter(log_rank<3))+
+    geom_col(aes(x=avg_f, y=as.factor(log_rank), group=db_source, fill=db_source), position="dodge")+
+    scale_y_discrete(breaks=c(0,1,2), labels =c("Rank 1-9", "Rank 10-99", "Rank 100-999"))+
+    xlab("Average fragment presence (%)")+ylab(NULL)+
+    labs(fill="Database")+
+    theme_minimal()
+
+```
+
+```{r}
+p_mz <- ggplot(distribution_df|>filter(log_rank<4))+
+    geom_boxplot(aes(x=mz, y=as.factor(log_rank), fill=db_source), position="dodge", alpha=0.8)+
+    scale_fill_paletteer_d("ggsci::category20_d3")+
+            # scale_fill_manual(values = c('#e6194B', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#42d4f4', '#f032e6', '#fabed4', '#469990', '#dcbeff', '#9A6324', '#a9a9a9', '#800000', '#aaffc3', '#000075',  '#ffffff', '#000000'))+
+    scale_x_continuous(limits=c(30, 400))+
+    scale_y_discrete(breaks=c(0,1,2,3), labels =c("Rank 1-9", "Rank 10-99", "Rank 100-999", "Rank 1000-9999"))+
+    xlab("m/z")+ylab(NULL)+
+    labs(fill="Database")+
+    theme_minimal()
+p_mz
+```
+
+
+```{r}
+entropy_df <- distribution_df|>
+    group_by(db_source)|>
+    summarize(entropy = -sum(n/sum(n) * log2(n/sum(n))),
+              entropy_norm= -sum(n/sum(n) * log2(n/sum(n)))/log2(n()))|>
+    mutate(num = "All")
+
+entropy_df_100 <- distribution_df|>
+    filter(rank<=1e2)|>
+    group_by(db_source)|>
+    summarize(entropy = -sum(n/sum(n) * log2(n/sum(n))),
+              entropy_norm= -sum(n/sum(n) * log2(n/sum(n)))/log2(n()))|>
+    mutate(num = "Top 100")
+
+entropy_df_1k <- distribution_df|>
+    filter(rank<=1e3)|>
+    group_by(db_source)|>
+    summarize(entropy = -sum(n/sum(n) * log2(n/sum(n))),
+              entropy_norm= -sum(n/sum(n) * log2(n/sum(n)))/log2(n()))|>
+    mutate(num = "Top 1000")
+
+entropy_df_10k <- distribution_df|>
+    filter(rank<=1e4)|>
+    group_by(db_source)|>
+    summarize(entropy = -sum(n/sum(n) * log2(n/sum(n))),
+              entropy_norm= -sum(n/sum(n) * log2(n/sum(n)))/log2(n()))|>
+    mutate(num = "Top 10000")
+
+entropy_plot_df <- rbind(entropy_df, entropy_df_100, entropy_df_1k, entropy_df_10k)
+```
+
+
+
+
+```{r}
+ggplot(entropy_plot_df)+geom_col(aes(x=entropy, group=db_source, y=num, fill=db_source), position="dodge")
+ggplot(entropy_plot_df)+geom_col(aes(x=entropy_norm, group=db_source, y=num, fill=db_source), position="dodge")
+
+```
+
+
+
+
+```{r}
+ggplot(entropy_plot_df)+
+    geom_point(aes(x=entropy, y=db_source, color=db_source, shape=num), size=3)+
+    ylab(NULL)+xlab("Entropy (bits)")+
+    labs(shape=NULL,color=NULL)+
+    theme_minimal()
+ggplot(entropy_plot_df)+
+    geom_point(aes(x=entropy_norm, y=db_source, color=db_source, shape=num), size=3)+
+    ylab(NULL)+xlab("Normalized entropy")+
+    labs(shape=NULL,color=NULL)+
+    theme_minimal()
+```
+
+```{r}
+k <- c(10, 5, 2, 1)
+k_df <- do.call(rbind, lapply(k, function(x){
+    distribution_df|>filter(f > x)|>
+        group_by(db_source)|>
+        summarize(n=n())|>
+        mutate(k=x)
+}))
+```
+
+
+```{r}
+library(forcats)
+k_df$db_source <- fct_reorder(k_df$db_source,k_df$n, max)
+p_freq <- ggplot(k_df)+geom_point(aes(x=n,shape=as.factor(k),y=db_source, color=as.factor(k)), size=3)+
+    ylab(NULL)+xlab("Fragments")+
+    labs(color="Frequency (>%)")+
+    guides(shape="none")+
+    scale_shape_manual(values=15:18)+
+    scale_x_continuous()+
+    theme_minimal()
+p_freq
+```
+
+
+```{r fig.width=10, fig.height=10}
+library(patchwork)
+# test <- ggplot() + annotate("table_npc",label=milestone_df, npcx=0.02, npcy = 1, size=4) + theme_minimal()
+#     test <- ggplot() + geom_table_npc(data = resumen_tbl, aes(npcx=npcx, npcy = npcy, label = label))
+
+((zipf_plot+theme(legend.position = "none", axis.text = element_text(size=11, color="black")))+
+        (p_mz+theme(legend.position = "none", axis.text = element_text(size=11, color="black")) )) /
+    ((fig_cumulativefreq + plot_layout(guides = "collect") & theme(legend.position = 'bottom', axis.text = element_text(size=11, color="black"), legend.text = element_text(size=11, color="black"))) + fig_cumulative_milestone+theme(legend.position = "right", axis.text = element_text(size=11, color="black"), legend.text = element_text(size=12, color="black")))+plot_annotation(tag_levels = "a",theme = theme(plot.tag = element_text(face="bold", size=14)))
+
+ggsave("../panels/Figure7.svg", device = "svg", fix_text_size=FALSE,width = 10, height = 10)
+ggsave("../panels/Figure7.png", device = "png",dpi = 320,width = 10, height = 10)
+
+```
+
+
+Preliminary tests, ignore
+
+<!-- ```{r} -->
+<!-- gnps_syn_mz <- gnps_syn$mz -->
+<!-- gnps_syn_fragment_info <- do.call(rbind, -->
+<!--                          lapply(seq_along(gnps_syn_mz), function(x){data.frame(mz = round(gnps_syn_mz[[x]], 2), specid = x)})) -->
+<!-- gnps_syn_fragment_counts <- group_by(gnps_syn_fragment_info, mz)|>summarize(n=n())|>arrange(-n) -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- ggplot(gnps_syn_fragment_counts)+ -->
+<!--     geom_line(aes(x=seq(nrow(gnps_syn_fragment_counts)), y=n/length(gnps_syn)*100, color=log10(mz)))+ -->
+<!--     geom_point(aes(x=seq(nrow(gnps_syn_fragment_counts)), y=n/length(gnps_syn)*100, color=log10(mz)))+ -->
+<!--     scale_y_log10()+theme_minimal()+ -->
+<!--     scale_x_log10()+ -->
+<!--     scale_color_paletteer_c("scico::roma",labels=c("30","100","300","1000"), breaks=c(1.5,2,2.5,3))+ -->
+<!--     xlab("Fragment ion frequency rank")+ -->
+<!--     ylab("Presence in spectra (N)")+ -->
+<!--     theme(legend.key.height = unit(1.5,"cm")) -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- gnps_mz <- gnps$mz -->
+<!-- gnps_mz <- gnps_mz[lengths(gnps_mz) != 0] -->
+<!-- gnps_fragment_info <- do.call(rbind, -->
+<!--                          lapply(seq_along(gnps_mz), function(x){data.frame(mz = round(gnps_mz[[x]], 2), specid = x)})) -->
+<!-- gnps_fragment_counts <- group_by(gnps_fragment_info, mz)|>summarize(n=n())|>arrange(-n)|>dplyr::filter(between(mz, 50, 2000)) -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- ggplot(gnps_fragment_counts)+ -->
+<!--     geom_line(aes(x=seq(nrow(gnps_fragment_counts)), y=n/length(gnps)*100, color=log10(mz)))+ -->
+<!--     geom_point(aes(x=seq(nrow(gnps_fragment_counts)), y=n/length(gnps)*100, color=log10(mz)))+ -->
+<!--     scale_y_log10()+theme_minimal()+ -->
+<!--     scale_x_log10()+ -->
+<!--     scale_color_paletteer_c("scico::roma",labels=c("30","100","300","1000"), breaks=c(1.5,2,2.5,3))+ -->
+<!--     xlab("Fragment ion frequency rank")+ -->
+<!--     ylab("Presence in spectra (N)")+ -->
+<!--     theme(legend.key.height = unit(1.5,"cm")) -->
+
+<!-- ``` -->
+<!-- ```{r} -->
+<!-- msnlib_mz <- msnlib$mz -->
+<!-- msnlib_mz <- msnlib_mz[lengths(msnlib_mz) != 0] -->
+<!-- msnlib_fragment_info <- do.call(rbind, -->
+<!--                          lapply(seq_along(msnlib_mz), function(x){data.frame(mz = round(msnlib_mz[[x]], 2), specid = x)})) -->
+<!-- msnlib_fragment_counts <- group_by(msnlib_fragment_info, mz)|>summarize(n=n())|>arrange(-n)|>dplyr::filter(between(mz, 50, 2000)) -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- ggplot(msnlib_fragment_counts)+ -->
+<!--     geom_line(aes(x=seq(nrow(msnlib_fragment_counts)), y=n/length(msnlib)*100, color=log10(mz)))+ -->
+<!--     geom_point(aes(x=seq(nrow(msnlib_fragment_counts)), y=n/length(msnlib)*100, color=log10(mz)))+ -->
+<!--     scale_y_log10()+theme_minimal()+ -->
+<!--     scale_x_log10()+ -->
+<!--     scale_color_paletteer_c("scico::roma",labels=c("30","100","300","1000"), breaks=c(1.5,2,2.5,3))+ -->
+<!--     xlab("Fragment ion frequency rank")+ -->
+<!--     ylab("Presence in spectra (N)")+ -->
+<!--     theme(legend.key.height = unit(1.5,"cm")) -->
+
+<!-- ``` -->
+
+
+<!-- ```{r} -->
+<!-- ggplot()+ -->
+<!--         geom_line(data = gnps_syn_fragment_counts, aes(x=seq(nrow(gnps_syn_fragment_counts)), y=n/length(gnps_syn)*100, color=log10(mz)))+ -->
+<!--     geom_point(data = gnps_syn_fragment_counts, aes(x=seq(nrow(gnps_syn_fragment_counts)), y=n/length(gnps_syn)*100, color=log10(mz)))+ -->
+
+<!--         geom_line(data = gnps_fragment_counts, aes(x=seq(nrow(gnps_fragment_counts)), y=n/length(gnps)*100, color=log10(mz)))+ -->
+<!--     geom_point(data = gnps_fragment_counts, aes(x=seq(nrow(gnps_fragment_counts)), y=n/length(gnps)*100, color=log10(mz)))+ -->
+<!--     geom_line(data = msnlib_fragment_counts, aes(x=seq(nrow(msnlib_fragment_counts)), y=n/length(msnlib)*100, color=log10(mz)))+ -->
+<!--     geom_point(data = msnlib_fragment_counts, aes(x=seq(nrow(msnlib_fragment_counts)), y=n/length(msnlib)*100, color=log10(mz)))+ -->
+<!--     scale_y_log10()+theme_minimal()+ -->
+<!--     scale_x_log10()+ -->
+<!--     scale_color_paletteer_c("scico::roma",labels=c("30","100","300","1000"), breaks=c(1.5,2,2.5,3))+ -->
+<!--     xlab("Fragment ion frequency rank")+ -->
+<!--     ylab("Presence in spectra (N)")+ -->
+<!--     theme(legend.key.height = unit(1.5,"cm")) -->
+<!-- ``` -->
+

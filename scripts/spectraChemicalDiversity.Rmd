@@ -1,0 +1,691 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(forcats)
+library(paletteer)
+library(patchwork)
+library(ggsci)
+
+```
+
+## Classyfire analysis
+
+### Globally
+```{r}
+df_classyfire <- read.csv("../results/spectra_database_classyfire.csv")
+
+```
+
+
+
+```{r}
+library(ggplot2)
+ggplot(df_classyfire) + geom_bar(aes(y=superclass))
+```
+
+### Per database
+
+```{r}
+db_meta <- read.csv("../results/database_identifiers.csv")
+db_meta <- left_join(db_meta, df_classyfire, "InChIKey")
+```
+```{r fig.width=8, fig.height=5}
+
+# 1. Extreu els colors de la paleta que vulguis i converteix-los en caràcters
+colors_base <- as.character(paletteer_d("ggthemes::Classic_Cyclic"))
+
+# 2. Afegeix el teu color extra (p. ex., un color hexadecimal o pel seu nom en R)
+colors_finals <- c(colors_base[1:11], "#888") # o "purple", "grey", etc.
+
+ggplot(db_meta) +
+    geom_bar(aes(y=fct_rev(fct_infreq(Source)), fill=fct_lump_n(superclass, 10)|>fct_na_value_to_level(level = "No available Classyfire"))) +
+    ylab("Spectral library") + xlab("Number of structures") + 
+    labs(fill="Superclass") + theme_minimal()+
+  scale_fill_manual(values = colors_finals) + 
+    theme(axis.text=element_text(size=11, color="black"), legend.text = element_text(size=11, color="black"))
+ggsave("../panels/SuppFigure4_n_superclass.svg", width = 8, height = 5, fix_text_size=FALSE)
+ggsave("../panels/SuppFigure4_n_superclass.png", width = 8, height = 5, dpi = 300)
+```
+
+```{r}
+
+ggplot(db_meta) + geom_bar(aes(y=fct_rev(fct_infreq(Source)), fill=fct_lump_n(superclass, 10)|>fct_na_value_to_level(level = "No available Classyfire")), position = "fill") +
+    ylab("Spectral library") + xlab("Number of structures") + labs(fill="Superclass") + theme_minimal() +
+  scale_fill_manual(values = colors_finals)
+```
+
+```{r}
+db_meta_nona <- db_meta[!is.na(db_meta$superclass),]
+shannon_df <- db_meta_nona |>
+    mutate(superclass_fct = as.factor(superclass), class_fct = as.factor(class) )|>
+    select(Source, superclass_fct, class_fct) |>
+    group_by(Source) |> 
+    summarise(
+        n = n(),
+        counts_sc = list(as.character(superclass_fct)),
+        shannon_sc = (-1)*sum(table(as.character(superclass_fct))/n() * log2(table(as.character(superclass_fct))/n())),
+        shannon_cl = (-1)*sum(table(as.character(class_fct))/n() * log2(table(as.character(class_fct))/n())))
+
+shannon_df
+ggplot(shannon_df) +geom_col(aes(x=shannon_sc,y=Source), fill="#3C5488FF" ) + 
+    xlab("Shannon entropy of ClassyFire superclass (bits)")
+ggplot(shannon_df) +geom_col(aes(x=shannon_cl,y=Source), fill="#3C5488FF" ) + 
+    xlab("Shannon entropy of ClassyFire class (bits)")
+
+
+```
+
+```{r}
+db_meta_nona$Source <- fct_relevel(db_meta_nona$Source, shannon_df$Source[order(shannon_df$shannon_sc,decreasing = F)])
+p1 <- ggplot(db_meta_nona) +
+    geom_bar(aes(y=Source, fill=fct_lump_n(superclass|>stringr::str_wrap(width = 15), 12)|>fct_na_value_to_level(level = "No available Classyfire")), position = "fill") +
+    geom_text(data = shannon_df, aes(x=1.08,y=Source, label = sprintf("%.2f", round(shannon_sc,2))))+
+      expand_limits(x=1.08, y = 16)+
+    annotate(geom = "text", x=1.08, y=15.1, label ="bold(H)",parse=TRUE)+
+    ylab("Spectral library") + xlab("Proportion of structures") + labs(fill="ClassyFire superclass") + theme_minimal() +
+        coord_cartesian(clip = 'off')+
+    theme(panel.grid.major.x = element_blank(), panel.grid = element_blank(),
+          legend.key.spacing.y = unit(3,"pt"))+
+    guides(fill=guide_legend(ncol=2))+
+    scale_fill_paletteer_d("ggthemes::Tableau_20")+
+    #scale_fill_manual(values = colors_finals)+
+    scale_x_continuous(breaks=seq(0,1,0.2))
+p1
+```
+
+```{r}
+db_meta_nona$Source <- fct_relevel(db_meta_nona$Source, shannon_df$Source[order(shannon_df$shannon_cl,decreasing = F)])
+p2 <- ggplot(db_meta_nona|>filter(!is.na(class))) +
+    geom_bar(aes(y=Source, fill=fct_lump_n(class|>stringr::str_wrap(width = 15), 19)), position = "fill") +
+    geom_text(data = shannon_df, aes(x=1.08,y=Source, label = sprintf("%.2f", round(shannon_cl,2))))+
+      expand_limits(x=1.08, y = 16)+
+    annotate(geom = "text", x=1.08, y=15.1, label ="bold(H)",parse=TRUE)+
+    ylab("Spectral library") + xlab("Proportion of structures") + labs(fill="ClassyFire class") + theme_minimal() +
+    theme(panel.grid.major.x = element_blank(), panel.grid = element_blank(),
+          legend.position = "right",  legend.key.spacing.y = unit(3,"pt"))+
+    guides(fill=guide_legend(ncol=2))+
+    scale_fill_paletteer_d("ggthemes::Tableau_20")+
+    #scale_fill_manual(values = colors_finals)+
+    scale_x_continuous(breaks=seq(0,1,0.2))
+p2
+```
+
+```{r}
+radar_df <- db_meta |>
+    mutate(superclass_grouped = fct_lump_n(superclass, n=12)) |>
+    group_by(Source) |>
+    reframe(fct_count(superclass_grouped)) |>
+    reshape2::dcast(formula = Source ~ f) |>
+    select(!c("NA","Other"))
+global_counts <- table(fct_lump_n(df_classyfire$superclass, n=12))
+for (var in intersect(names(global_counts), colnames(radar_df))){
+    radar_df[[var]] <- radar_df[[var]] / global_counts[names(global_counts) == var] * 100
+}
+```
+
+
+```{r fig.width=5.5, fig.height=7}
+library(paletteer)
+library(ggsci)
+df_barclass <- reshape2::melt(radar_df)
+global_counts_df <- as.data.frame(global_counts)
+df_barclass$variable <- sapply(df_barclass$variable,
+                               function(y) paste0(y, " (N = ",global_counts_df$Freq[as.character(global_counts_df$Var1)==y],")"))
+
+ggplot(df_barclass) +
+    geom_col(aes(x=fct_relevel(Source, names(table(db_meta$Source) |> sort() |> rev()) ),
+                 y=value, fill = variable)) +
+    facet_wrap(vars(variable),
+               ncol=2, labeller = labeller(variable = label_wrap_gen(width = 25))) + 
+    theme_minimal()+
+    theme(axis.text.x=element_text(angle = 90, vjust = 0.5, hjust = 1)) +
+    xlab("Spectral databases")+
+    ylab("% of unique structures")  +
+    labs(fill="Superclass") +
+    theme(legend.position = "none") + 
+    scale_fill_paletteer_d("ggthemes::Tableau_20")
+```
+
+
+### Murcko scaffold analysis
+
+```{r}
+murcko_spectra <- read.csv("../results/murcko_spectra_flat.csv")
+db_meta$murcko <- murcko_spectra$X0
+```
+
+```{r}
+db_meta |> group_by(Source) |> 
+    summarize(n=length(unique(murcko)), frac = length(unique(murcko))/n()*100) |>
+    mutate(frac_global = n / length(unique(db_meta$murcko))*100)|> 
+    arrange(-n)
+```
+
+```{r fig.width=10}
+library(UpSetR)
+library(tidyr)
+df_plot <- db_meta |>
+    select(Source, murcko) |> 
+    distinct() |>
+    mutate(present=1)|>
+    pivot_wider(names_from = "Source", values_from = present, values_fill = 0) |> as.data.frame()
+
+UpSetR::upset(df_plot, nsets = 14,order.by = "freq",mb.ratio = c(0.55, 0.45), nintersects = 30)
+
+```
+
+
+
+```{r}
+df_pareto <- db_meta |> filter(!is.na(murcko))|> group_by(murcko) |> summarize(n=n()) |> arrange(-n)
+df_pareto$rank <- seq(nrow(df_pareto))
+df_pareto$x <- log10(1/df_pareto$n)
+df_pareto$y <- log10(1/df_pareto$rank)
+
+fit <- lm(data = df_pareto[4:nrow(df_pareto),],y~x)
+ggplot(df_pareto[2:nrow(df_pareto),], aes(x=1/n, y=1/rank)) +
+    geom_point() +
+    geom_smooth(method = "lm", data=fit$model, aes(x=10^x,y=10^y), color = "#3C5488FF")+
+    scale_x_log10() +
+    scale_y_log10() +
+    ggtitle("Pareto distribution of Murcko scaffolds in spectral DBs")+
+    labs(subtitle = paste("Adj R2 = ",signif(summary(fit)$adj.r.squared, 5),
+                     "Intercept =",signif(fit$coef[[1]],5 ),
+                     " Slope =",signif(fit$coef[[2]], 5),
+                     " p-value =",signif(summary(fit)$coef[2,4], 5))) + 
+    theme_minimal() +
+    ylab("log10(1/Rank)")+
+    xlab("log10(1/N)")
+
+```
+
+
+```{r fig.width=5, fig.height=5}
+df_pareto_all <- db_meta |>filter(!is.na(murcko)) |> group_by(murcko) |> summarize(n=n()) |> arrange(-n)
+df_pareto_all$rank <- seq(nrow(df_pareto_all))
+df_pareto_all$rank_cat <- cut(df_pareto_all$rank, c(0, 10,100,1000,10000, 1e6), include.lowest = T, right = T,labels = c("Top 10", "Top 11-100", "Top 101-1000", "Top 1001-10000", ">Top 10001")) 
+
+ggplot(df_pareto_all, aes(x=rank, y=n, color=rank_cat)) +
+    geom_point() +
+    scale_x_log10(labels=scales::label_number(), breaks=c(10,100,1000,10000,100000)) +
+    scale_y_log10() +
+    theme_minimal() +
+    scale_color_npg()+
+    theme(legend.position = "none")+
+    guides(color=guide_legend(nrow=2))+
+    labs(color=NULL)+
+    ylab("Number of structures")+
+    xlab("Scaffold frequency rank")+
+    theme(axis.title = element_text(size=11, color="black"), axis.text = element_text(size=10, color="black"))
+ggsave("../panels/MurckoZipfDistribution.png", device = "png",dpi = 600, width = 5,height = 5)
+```
+
+```{r}
+db_meta <- left_join(db_meta, df_pareto_all, by="murcko")
+```
+
+
+
+```{r}
+df_pareto_nona <- df_pareto[2:nrow(df_pareto),]
+df_pareto_nona$cumulativen <- cumsum(df_pareto_nona$n)
+ggplot(df_pareto_nona) + 
+    geom_point(aes(x=seq(nrow(df_pareto_nona)), y=cumulativen))+
+    xlab("Number of scaffolds") +
+    scale_x_continuous(n.breaks = 20)+
+    scale_y_continuous(n.breaks = 20)+
+    ylab("Number of unique molecular structures") + theme_minimal()
+
+ggplot(df_pareto_nona) + 
+    geom_point(aes(x=seq(nrow(df_pareto_nona))/nrow(df_pareto_nona)*100, y=cumulativen/sum(n)*100))+
+    xlab("Percentage of scaffolds") +
+    ylab("Percentage of unique molecular structures") + theme_minimal()
+```
+
+
+#### Per database analysis
+
+```{r}
+db_murcko <- db_meta[!is.na(db_meta$murcko), ]
+```
+
+```{r}
+df_pareto <- db_murcko |> group_by(murcko, Source) |> summarize(n=n()) |> arrange(-n)
+df_pareto$rank <- 9999999
+for (source in unique(df_pareto$Source)){
+    df_pareto$rank[df_pareto$Source == source] <- seq_along(df_pareto$rank[df_pareto$Source == source])
+}
+# df_pareto$avg_slope <- 9999999
+# for (source in unique(df_pareto$Source)){
+#     df_pareto$avg_slope[df_pareto$Source == source] <- lm(log10(df_pareto$n[df_pareto$Source == source])~log10(df_pareto$rank[df_pareto$Source == source]))$coefficients[2]
+# }
+```
+
+
+```{r fig.height=6, fig.width=6}
+ggplot(df_pareto, aes(x=rank, y=n, color = Source)) +
+    geom_line()+
+    scale_x_log10() +
+    scale_y_log10() +
+    ggtitle("Frequency of Murcko scaffolds in spectral DBs")+
+    theme_minimal() +
+    ylab("Number of structures")+
+    xlab("Scaffold frequency rank")
+```
+
+
+```{r fig.height=6, fig.width=6}
+ggplot(df_pareto, aes(x=rank, y=n)) +
+    facet_wrap(vars(Source))+
+    geom_point() +
+    scale_x_log10(labels=scales::label_number(), breaks=c(10,100,1000,10000,100000)) +
+    scale_y_log10() +
+    scale_color_paletteer_c("ggthemes::Temperature Diverging", direction = -1)+
+    ggtitle("Frequency of Murcko scaffolds in spectral DBs")+
+    theme_minimal() +
+    ylab("Number of structures")+
+    xlab("Scaffold frequency rank")+
+    theme(axis.title = element_text(size=11, color="black"), axis.text = element_text(size=10, color="black"),
+              axis.text.x = element_text(angle = -90,hjust = 0), strip.text = element_text(size = 10))
+
+ggsave("../panels/SuppFigure5_IndividualMurckoZipfDistribution.png", device = "png",dpi = 600, width = 6,height = 6)
+
+```
+
+
+```{r}
+df_entropy <- df_pareto |>
+    group_by(Source) |>
+    summarize(entropy=-sum(n/sum(n) * log2(n/sum(n))),
+              max_theoretical_entropy = log2(n())) |>
+    mutate(normalized_entropy = entropy/max_theoretical_entropy)
+ggplot(df_entropy) +
+    geom_col(aes(x=entropy, y=Source, fill=Source)) + 
+    xlab("Shannon Entropy (bits)") + 
+    ggtitle("Scaffold-based diversity index")+
+    theme_minimal()
+```
+
+
+```{r}
+db_meta$Source <- factor(db_meta$Source, levels = df_entropy$Source[order(df_entropy$entropy)], ordered = T)
+db_meta$Source <- factor(db_meta$Source, levels = df_entropy$Source[order(df_entropy$normalized_entropy)], ordered = T)
+
+p3 <- ggplot(db_meta|>filter(!is.na(murcko))) +
+    geom_bar(aes(y=Source, fill=rank_cat), position = "stack") +
+    geom_text(data = df_entropy, aes(x=201000,y=Source, label = sprintf("%.2f", round(entropy,2))))+
+    geom_text(data = df_entropy, aes(x=230000,y=Source, label = sprintf("%.3f", round(normalized_entropy,3))))+
+    scale_x_continuous(breaks = c(0,50000,100000,150000),minor_breaks = seq(25000,175000,25000))+
+    expand_limits(x=235000)+
+    annotate(geom = "text", x=201000, y=15.15, label ="bold(H)",parse=TRUE)+
+    annotate(geom = "text", x=232000, y=15.1, label = "bold(H[norm])", parse = TRUE)+
+    theme_minimal()+
+    coord_cartesian(clip = 'off')+
+    labs(fill="Scaffold frequency", x="Structures")+
+    theme(panel.grid.major.y = element_blank(),
+          axis.text = element_text(size=11, color="black"),
+          legend.text = element_text(size=11, color="black"),
+          plot.margin = margin(t = 15, l = 5, b = 5, unit = "pt"))+
+    scale_fill_npg()
+p3
+
+```
+
+
+```{r}
+unique_scaffolds <- df_pareto |> group_by(murcko)|>summarize(n=n())|> filter(n==1)|>select(murcko)
+unique_scaffolds_df <- df_pareto[df_pareto$murcko %in% unique_scaffolds$murcko,]
+table(unique_scaffolds_df$Source) |>sort(decreasing = T)
+unique_scaffolds_count_df <- unique_scaffolds_df |> group_by(Source) |> summarize(n=n())
+
+```
+```{r}
+unique_scaffolds_count_df$Source <- fct_reorder(unique_scaffolds_count_df$Source, unique_scaffolds_count_df$n)
+p4 <- ggplot(unique_scaffolds_count_df) + 
+    geom_col(aes(x=n,y=Source), fill = "#883C54FF") + 
+    xlab("Unique Murcko scaffolds") + 
+    theme_minimal()+
+    theme(axis.text = element_text(size=11, color="black"))
+p4
+```
+
+
+```{r fig.width=10, fig.height=5.5}
+p_out <- p3+ylab(NULL)+theme(legend.position="top")+guides(fill=guide_legend(nrow=2))+
+    plot_spacer()+
+    p4+ylab(NULL)+ggtitle(NULL) +
+      plot_layout(widths = c(1, 0.02, 0.8))
+p_out
+ggsave("../panels/murcko_panels.svg", plot = p_out,device = "svg", fix_text_size=FALSE, width = 10, height = 6)
+```
+
+```{r fig.width=10, fig.height=8}
+(p1+theme(axis.text = element_text(size=11, color="black"), legend.text = element_text(size=10, color="black")))/p2+theme(axis.text = element_text(size=11, color="black"), legend.text = element_text(size=10, color="black"))+
+    plot_annotation(tag_levels = "a",theme = theme(plot.tag = element_text(face = "bold")))
+ggsave("../panels/Figure4_Classyfire.svg", width=10, height = 8, fix_text_size=FALSE)
+ggsave("../panels/Figure4_Classyfire.png", width=10, height = 8)
+
+```
+
+
+```{r}
+ggplot(unique_scaffolds_df|>arrange(-n) |>head(n=100)) +
+    geom_point(aes(y=n, x=seq(100),color=Source),size=2) + 
+    theme_minimal()+
+    ylab("Number of structures")+
+    xlab("Size rank")+
+    ggtitle("Largest novel scaffold sizes")
+```
+```{r}
+
+```
+
+##Fingerprints
+
+```{r}
+fp <- read.csv("../results/ecfp4_spectra.csv",colClasses = "character")
+```
+
+
+```{r}
+# Built once, outside the function, lookup table
+.hex_lut <- rep(NA_integer_, 256L)
+.hex_lut[utf8ToInt("0123456789") + 1L] <- 0:9
+.hex_lut[utf8ToInt("abcdef")     + 1L] <- 10:15
+.hex_lut[utf8ToInt("ABCDEF")     + 1L] <- 10:15
+
+# 4 x 16 matrix: column k+1 holds the 4 bits (MSB first) of nibble k
+.nibble_bits <- vapply(0:15, function(i) as.logical(intToBits(i)[4:1]),
+                       logical(4L))
+
+hex_to_bits <- function(x) {
+  if(is.na(x)) return(NA)
+  stopifnot(is.character(x), length(x) == 1L, !is.na(x))
+  nib <- .hex_lut[as.integer(charToRaw(x)) + 1L]
+  if (anyNA(nib)) stop("Input contains non-hexadecimal characters")
+  as.vector(.nibble_bits[, nib + 1L])
+}
+
+fp_bit <- lapply(fp$ECFP4, hex_to_bits)
+```
+
+```{r}
+db_meta$ECPF4 <- fp_bit
+db_meta_nona <- db_meta[!is.na(db_meta$ECPF4),]
+```
+
+## Circles metric
+
+```{r}
+source("ncircles_ecfp4.R")
+```
+
+```{r}
+if(!file.exists("../results/circles_results.csv")){
+    circles_results <- list()
+    for (db in unique(db_meta_nona$Source)){
+        print(db)
+        for (threshold in c(0.65, 0.75, 0.85, 0.95)){
+            val <- circles_sequential(db_meta_nona$ECPF4[db_meta_nona$Source == db],
+                               seed = 42, t = threshold)
+            circles_results <- append(circles_results, list(data.frame(Source=db,
+                                                                       Threshold=threshold, value=val)))
+        }
+    }
+    circles_results <- do.call(rbind, circles_results)
+    write.csv(circles_results, "../results/circles_results.csv")
+    
+    circles_global <- list()
+    for (threshold in c(0.65, 0.75, 0.85, 0.95)){
+        print(threshold)
+        val <- circles_sequential(db_meta_nona$ECPF4,
+                           seed = 42, t = threshold)
+        circles_global <- append(circles_global,
+                                 list(data.frame(Source="Global", Threshold=threshold, value=val)))
+    }
+    circles_global <- do.call(rbind, circles_global)
+    write.csv(circles_global, "../results/circles_global.csv")
+}
+```
+
+
+```{r}
+circles_results <- read.csv("../results/circles_results.csv")[,2:4]
+circles_global <- read.csv("../results/circles_global.csv")[,2:4]
+
+```
+
+
+```{r}
+ggplot(circles_results) +geom_line(aes(group=Source,y=value,x=Threshold, color = Source)) + scale_y_log10() +theme_minimal()
+```
+```{r}
+p <- ggplot(rbind(circles_results, circles_global)|>filter(Threshold <0.95)|>
+                mutate(Source = fct_reorder(Source, value,.fun = max))) +
+    geom_col(aes(group=Threshold,x=value,y=Source, fill=as.factor(Threshold)), position="dodge") +
+    labs(x="#Circles", fill="Threshold")+
+    scale_fill_npg()+
+    theme_minimal()
+p
+# ggsave("Supp_Fig_Circles.svg",plot = p, height = 5, device = "svg", fix_text_size=FALSE)
+```
+
+```{r}
+thr <- 0.65
+circles_plot_df <- circles_results|>filter(Threshold==thr)|>dplyr::arrange(as.character(Source))
+source_df <- db_meta_nona|>group_by(Source)|>summarize(n=n())|>dplyr::arrange(as.character(Source))
+plot_df <- cbind(circles_plot_df, source_df[2])|>dplyr::arrange(-n)
+plot_df$Source <- fct_reorder(plot_df$Source, plot_df$n)
+p1 <- ggplot(plot_df)+
+    geom_col(aes(y=Source, x=n, fill = n))+ theme_minimal()+
+    scale_fill_gradient(low = "#fc9272", high = "#67000d")+
+    scale_x_continuous(trans = c("reverse"),expand = 0)+
+    xlab("Number of molecular structures")+
+    theme(plot.margin = margin(r = 0, unit = "pt"),
+          axis.text=element_text(size=11, color="black"),
+          axis.ticks.y = element_blank(), legend.position = "none")
+
+p2 <- ggplot(plot_df) + scale_x_continuous(expand = 0)+
+    geom_col(aes(y=Source,x=value, fill=value))+
+    scale_fill_gradient(low = "#c1e7b5", high = "#00441b") +
+    theme_minimal() +
+    ylab(NULL)+ xlab(paste0("#Circles@",thr))+
+    theme(axis.text.y = element_blank())+
+    theme(plot.margin = margin(l = 0, unit = "pt"),
+          axis.text=element_text(size=11, color="black"),
+          axis.ticks.y = element_blank(),legend.position = "none")
+
+
+p <- p1 + plot_spacer() + p2 + 
+  plot_layout(widths = c(1, -0.051, 1))
+
+p
+ggsave("../panels/Fig_Circles.svg",plot=p, height = 5, device = "svg", fix_text_size=FALSE)
+
+```
+
+```{r}
+thr <- 0.75
+circles_plot_df <- circles_results|>filter(Threshold==thr)|>dplyr::arrange(as.character(Source))
+source_df <- db_meta_nona|>group_by(Source)|>summarize(n=n())|>dplyr::arrange(as.character(Source))
+plot_df <- cbind(circles_plot_df, source_df[2])|>dplyr::arrange(-n)
+plot_df$Source <- fct_reorder(plot_df$Source, plot_df$n)
+p1 <- ggplot(plot_df)+
+    geom_col(aes(y=Source, x=n, fill = n))+ theme_minimal()+
+    scale_fill_gradient(low = "#fc9272", high = "#67000d")+
+    scale_x_continuous(trans = c("reverse"),expand = 0)+
+    xlab("Number of molecular structures")+
+    theme(plot.margin = margin(r = 0, unit = "pt"),
+                    axis.text=element_text(size=11),
+          axis.ticks.y = element_blank(), legend.position = "none")+ labs(tag = "a")
+
+p2 <- ggplot(plot_df) + scale_x_continuous(expand = 0)+
+    geom_col(aes(y=Source,x=value, fill=value))+
+    scale_fill_gradient(low = "#c1e7b5", high = "#00441b") +
+    theme_minimal() +
+    ylab(NULL)+ xlab(paste0("#Circles@",thr))+
+    theme(axis.text.y = element_blank())+
+    theme(plot.margin = margin(l = 0, unit = "pt"),
+                    axis.text=element_text(size=11),
+          axis.ticks.y = element_blank(),legend.position = "none")
+
+
+p_75 <- p1 + plot_spacer() + p2 + 
+  plot_layout(widths = c(1, -0.032, 1))
+
+p_75
+
+# ggsave("SuppFig_Circles0.75.svg",plot=p, height = 5, device = "svg", fix_text_size=FALSE)
+```
+
+
+```{r}
+thr <- 0.85
+circles_plot_df <- circles_results|>filter(Threshold==thr)|>dplyr::arrange(as.character(Source))
+source_df <- db_meta_nona|>group_by(Source)|>summarize(n=n())|>dplyr::arrange(as.character(Source))
+plot_df <- cbind(circles_plot_df, source_df[2])|>dplyr::arrange(-n)
+plot_df$Source <- fct_reorder(plot_df$Source, plot_df$n)
+p1 <- ggplot(plot_df)+
+    geom_col(aes(y=Source, x=n, fill = n))+ theme_minimal()+
+    scale_fill_gradient(low = "#fc9272", high = "#67000d")+
+    scale_x_continuous(trans = c("reverse"),expand = 0)+
+    xlab("Number of molecular structures")+
+    theme(plot.margin = margin(r = 0, unit = "pt"),
+                    axis.text=element_text(size=11),
+          axis.ticks.y = element_blank(), legend.position = "none")+ labs(tag = "b")
+
+p2 <- ggplot(plot_df) + scale_x_continuous(expand = 0)+
+    geom_col(aes(y=Source,x=value, fill=value))+
+    scale_fill_gradient(low = "#c1e7b5", high = "#00441b") +
+    theme_minimal() +
+    ylab(NULL)+ xlab(paste0("#Circles@",thr))+
+    theme(axis.text.y = element_blank())+
+    theme(plot.margin = margin(l = 0, unit = "pt"),
+                    axis.text=element_text(size=11),
+          axis.ticks.y = element_blank(),legend.position = "none")
+
+
+p_85 <- p1 + plot_spacer() + p2 + 
+  plot_layout(widths = c(1, -0.032, 1))
+
+p_85
+
+# ggsave("SuppFig_Circles0.85.svg",plot=p, height = 5, device = "svg", fix_text_size=FALSE)
+
+
+```
+
+```{r fig.height=8, fig.width=7}
+p_75/p_85
+ggsave("../panels/SuppFigure6_Circles.svg", height = 8, width=7, device = "svg", fix_text_size=FALSE)
+```
+
+## UMAP
+
+
+```{r}
+# Fit UMAP jointly across databases #done: 60
+if(!file.exists("../results/db_meta_nona_umap_nneigh60.rds")){
+    library(uwot)
+    library(rnndescent)
+    # Convert binary strings into a matrix
+    X <- do.call(
+      rbind,
+      db_meta_nona$ECPF4
+    )
+    
+    storage.mode(X) <- "numeric"
+    
+    # Ensure that the matrix contains only 0s and 1s
+    stopifnot(all(X %in% c(0, 1)))
+
+    for(n_neighbors in c(60)){
+        
+        set.seed(42)
+        embedding <- uwot::umap(
+          X,
+          n_neighbors = n_neighbors,
+          n_components = 2,
+          metric = "jaccard",
+          nn_method = "nndescent",
+          min_dist = 0.1,
+          n_epochs = 500,
+          verbose = TRUE
+        )
+        
+        # Attach the coordinates
+        db_meta_nona_umap <- db_meta_nona |>
+          mutate(
+            UMAP1 = embedding[, 1],
+            UMAP2 = embedding[, 2]
+          )
+        
+        saveRDS(db_meta_nona_umap, paste0("../results/db_meta_nona_umap_nneigh",n_neighbors,".rds"))
+    }
+} else{
+    db_meta_nona_umap <- readRDS("../results/db_meta_nona_umap_nneigh60.rds")
+}
+```
+
+
+```{r fig.width=10, fig.height=10}
+# Plot the chemical space
+p <- ggplot(
+  db_meta_nona_umap,
+  aes(
+    x = UMAP1,
+    y = UMAP2,
+    color = forcats::fct_lump_n(superclass, 5)
+  )
+) +
+  geom_point(
+    alpha = 0.5,
+    size = 0.2
+  ) +
+  coord_equal() +
+  theme_minimal() +
+  scale_color_npg()+
+  guides(color = guide_legend(override.aes = list(size=2, alpha = 1)))+
+  labs(
+    title = "Chemical space of structure databases",
+    x = "UMAP 1",
+    y = "UMAP 2",
+    color = "Classyfire superclass"
+  )+ facet_wrap(vars(Source), ncol=4)
+p
+```
+
+```{r fig.width=10, fig.height=10}
+# Plot the chemical space
+p <- ggplot(
+  db_meta_nona_umap,
+  aes(
+    x = UMAP1,
+    y = UMAP2
+  )
+) +
+  geom_hex(
+    bins = 30,
+  ) +
+  scale_fill_viridis_c(trans = "log10")+
+  coord_equal() +
+  theme_minimal() +
+  scale_color_npg()+
+  guides(color = guide_legend(override.aes = list(size=2, alpha = 1)))+
+  labs(
+    title = "ECPF4 UMAP Projections",
+    fill="Compounds",
+    x = "UMAP 1",
+    y = "UMAP 2",
+  )+ facet_wrap(vars(Source), ncol=4)+
+    theme(strip.text = element_text(size=10, color="black"),axis.text = element_text(size = 10, color="black"))
+p
+ggsave("../panels/SuppFigure7_UMAP.svg", fix_text_size=FALSE, width = 10, height = 10)
+ggsave("../panels/SuppFigure7_UMAP.png", dpi = 300, width = 10, height = 10)
+```
+

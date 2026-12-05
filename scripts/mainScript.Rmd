@@ -1,0 +1,73 @@
+---
+title: "MainScript"
+author: "RogerGB"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+Meta-script to run all analysis in the paper in the correct order
+
+```{r}
+library(rmarkdown)
+library(reticulate)
+reticulate::use_condaenv("dreams")
+```
+
+## Parsing spectral and molecular database information
+
+
+```{r}
+source("./parseGNPS.R")
+source("./parseHMDB.R")
+source("./parseMassBank.R")
+source("./parseMassSpecGym.R")
+source("./parseMetlin.R")
+source("./parseMONA.R")
+source("./parseMSDIAL.R")
+source("./parseMSnLib.R")
+source("./parseNPLIB.R")
+source("./parseEnveda.R")
+source("./parseSpectraverse.R")
+```
+
+## Organizing the information
+
+```{r}
+rmarkdown::render("./prepareMolecularDatabases.Rmd")
+rmarkdown::render("./prepareSpectralDatabases.Rmd")
+```
+
+```{r}
+source_python("CalculateMurcko.py")
+```
+
+
+## Performing analysis and generating plots
+
+Each Rmd scripts runs independently from each other, reading the data from `/results` exported in the previous steps
+
+```{r}
+rmarkdown::render("./structureOverlap.Rmd")
+rmarkdown::render("./spectraStructureOverlap.Rmd")
+rmarkdown::render("./spectraMetadataAnalysis.Rmd")
+rmarkdown::render("./spectraChemicalDiversity.Rmd")
+rmarkdown::render("./spectraFragmentDiversity.Rmd")
+rmarkdown::render("../metabolic_network_analysis/script/structureNetworkMatching.Rmd")
+```
+
+```{r}
+capture.output(sessionInfo(), file = "session_info.txt")
+sessionInfo()
+```
+
+```{r eval=FALSE}
+sessioninfo::session_info(to_file = "session_info_extra.txt")
+session_info_obj <- sessioninfo2renv::unformat_session_info("./session_info_extra.txt")
+sessioninfo2renv::as_lockfile(session_info_obj, lockfile = "../renv.lock")
+```
+

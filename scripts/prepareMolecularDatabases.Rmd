@@ -1,0 +1,290 @@
+---
+title: "PrepareDatabases"
+author: "RogerGB"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+std_cols <- c("original_id", "inchikey", "inchi", "smiles", "formula", "source")
+source("utils.R")
+library(dplyr)
+```
+
+# Reading, parsing, organizing DBs
+
+## HMDB
+
+```{r eval=FALSE}
+library(ChemmineR)
+hmdb_sdf <- read.SDFset("../data/HMDB/structures.sdf") #885 invalid SDFs detected
+```
+
+```{r eval=FALSE}
+hmdb_df <- lapply(hmdb_sdf@SDF, function(x){
+    data <- x@datablock
+    data.frame(name = data[["GENERIC_NAME"]], 
+               original_id = data[["DATABASE_ID"]],
+               smiles = data[["SMILES"]],
+               inchi = data[["INCHI_IDENTIFIER"]],
+               inchikey = data["INCHI_KEY"], 
+               formula = data["FORMULA"])
+})
+hmdb_df <- do.call(rbind, hmdb_df)
+hmdb_df$source <- "HMDB"
+```
+
+We add the lastest information available from the web interface itself:
+
+```{r eval=FALSE}
+library(dplyr)
+extra_df <- read.csv("../data/HMDB/metabolites-2026-07-01")  |> 
+    rename(name = NAME, original_id = HMDB_ID, smiles = SMILES, inchikey=INCHIKEY, formula = CHEMICAL_FORMULA) |>
+    mutate(source = "HMDB") |> select(-c(AVERAGE_MASS, MONO_MASS))
+hmdb_df <- right_join(hmdb_df, extra_df, by=c("original_id", "inchikey", "formula", "name", "smiles", "source"),keep = F)|>
+    arrange(original_id) |> 
+    filter(inchikey != "")
+```
+
+```{r eval=FALSE}
+row.names(hmdb_df) <- NULL
+write.csv(hmdb_df, "../data/HMDB/compound_data.csv", row.names = F)
+```
+
+```{r}
+hmdb_df <- read.csv("../data/HMDB/compound_data.csv")|>
+    select(all_of(std_cols))
+```
+
+## LipidMaps (LMSD)
+
+```{r}
+lm_df <- read.delim("../data/LipidMaps/lipidmaps_ids_cc0.tsv") |>
+    dplyr::select(!obsolete_id)|>
+    dplyr::mutate(source = "LIPIDMAPS", inchi = NA, formula = NA) |>
+    dplyr::rename("inchikey" = "inchi_key", "original_id" = "lm_id")
+```
+
+
+## ChEBI
+
+```{r eval=FALSE}
+library(ChemmineR)
+
+#  Failed to parse input compounds at indexe(s) (10134, 10575, 10609). These have been removed from the output.
+#  2 invalid SDFs detected. To fix, run: valid <- validSDF(sdfset); sdfset <- sdfset[valid]
+chebi_sdf <- read.SDFset("../data/ChEBI/chebi.sdf", skipErrors = TRUE) 
+
+
+```
+
+
+```{r eval=FALSE}
+chebi_df <- lapply(chebi_sdf@SDF, function(x){
+    data <- x@datablock
+    data.frame(name = data[["ChEBI NAME"]], 
+               original_id = data[["ChEBI ID"]],
+               smiles = ifelse("SMILES" %in% names(data), data[["SMILES"]], NA),
+               inchi = ifelse("INCHI" %in% names(data), data[["INCHI"]], NA),
+               inchikey = ifelse("INCHIKEY" %in% names(data), data[["INCHIKEY"]], NA),
+               formula = ifelse("FORMULA" %in% names(data), data[["FORMULA"]], NA)
+    )
+})
+chebi_df <- do.call(rbind, chebi_df)
+chebi_df$source <- "ChEBI"
+```
+
+```{r eval=FALSE}
+row.names(chebi_df) <- NULL
+write.csv(chebi_df, "../data/ChEBI/compound_data.csv")
+```
+
+Next we exclude structures that don't have a unique molecular structure representation (eg. molecule "templates" with R groups in the formula, n-polymers with no defined n value, etc.). These structures don't have a InChI string, so we can use that for filtering them.
+
+```{r eval=FALSE}
+chebi_df_filt <- chebi_df[!is.na(chebi_df$inchi), ]
+
+any(is.na(chebi_df_filt$inchikey)) #All have inchikeys
+any(duplicated(chebi_df_filt$inchikey))
+which(duplicated(chebi_df_filt$inchikey))
+
+chebi_df_filt[which(duplicated(chebi_df_filt$inchikey))[1:10],]
+```
+
+```{r eval=FALSE}
+write.csv(chebi_df_filt, "../data/ChEBI/compound_data_filtered.csv")
+```
+
+
+```{r}
+chebi_df_filt <- read.csv("../data/ChEBI/compound_data_filtered.csv")|>
+    select(all_of(std_cols))
+```
+
+## COCONUT
+
+```{r}
+library(ChemmineR)
+
+#Not needed, we have a csv already parsed from the official COCONUT source
+#coconut_sdf <- read.SDFset("../data/COCONUT/coconut_sdf_2d-02-2026.sdf", skipErrors = TRUE) 
+#saveRDS(coconut_sdf, "../data/COCONUT/coconut_sdfset.rds")
+
+coconut_df <- read.csv("../data/COCONUT/coconut_csv-02-2026.csv")
+coconut_df$source <- "COCONUT"
+
+#We rename the common columns to a single standardized column name
+coconut_df <- dplyr::rename(coconut_df, 
+                            original_id = identifier,
+                            smiles = canonical_smiles,
+                            inchi = standard_inchi, 
+                            inchikey = standard_inchi_key,
+                            formula = molecular_formula)|>
+    select(all_of(std_cols))
+```
+
+## LOTUS
+
+
+```{r}
+lotus_df <- read.csv("../data/LOTUS/260413_frozen_metadata.csv")
+lotus_df$source <- "LOTUS"
+lotus_df <- dplyr::rename(lotus_df, 
+                          original_id = structure_wikidata,
+                          inchikey = structure_inchikey,
+                          inchi = structure_inchi,
+                          smiles = structure_smiles,
+                          formula = structure_molecular_formula) |>
+    select(all_of(std_cols)) 
+```
+
+## PubChemLite
+
+```{r}
+pubchemlite_df <- read.csv("../data/PubChemLite/PubChemLite_exposomics_20260130.csv")
+pubchemlite_df$source <- "PubChemLite"
+pubchemlite_df <- dplyr::rename(pubchemlite_df,
+                                original_id = Identifier,
+                                smiles = SMILES,
+                                inchi = InChI,
+                                inchikey = InChIKey,
+                                formula= MolecularFormula)|>
+    select(all_of(std_cols)) 
+
+```
+
+
+## NORMAN SusDat
+
+```{r}
+norman_df <- read.csv("../data/NORMAN/susdat_2025-06-03-092022.csv")
+norman_df$source <- "NORMAN SusDat"
+norman_df <- dplyr::rename(norman_df,
+                                original_id = Norman_SusDat_ID,
+                                smiles = SMILES,
+                                inchi = StdInChI,
+                                inchikey = StdInChIKey,
+                                formula= Molecular_Formula)|>
+    select(all_of(std_cols)) 
+```
+
+
+# Database Merging
+
+We want to create:
+
+- A compound data-only table (using inchikey as primary key)
+- A compound -> original DB table
+
+```{r}
+library(dplyr)
+```
+
+
+```{r}
+full_db <- rbind(hmdb_df, lm_df, chebi_df_filt, coconut_df, lotus_df, pubchemlite_df, norman_df) |>
+    mutate(inchikey_14chr = substring(inchikey, 1, 14))
+
+full_db_14 <- select(full_db, all_of(c("inchikey_14chr", "inchi", "smiles", "formula"))) |>
+    distinct_at("inchikey_14chr", .keep_all = TRUE)
+```
+
+```{r}
+# compound_to_db <- rbind(
+#     hmdb_df[,c("inchikey", "source")],
+#     lm_df[,c("inchikey", "source")],
+#     chebi_df_filt[,c("inchikey", "source")],
+#     coconut_df[,c("inchikey", "source")],
+#     lotus_df[,c("inchikey", "source")],
+#     pubchemlite_df[,c("inchikey", "source")]
+# )
+
+compound_to_db <- select(full_db, all_of(c("inchikey_14chr", "source")))
+
+compound_to_db <- dplyr::distinct(compound_to_db)
+write.csv(compound_to_db, "../results/compound_to_db.csv")
+```
+
+
+```{r}
+table(compound_to_db$source)
+length(unique(compound_to_db$inchikey))
+nrow(compound_to_db)
+
+```
+```{r}
+nrow(dplyr::distinct(compound_to_db))
+```
+
+## Adding Classyfire ontology to our full structure database
+
+```{r}
+classyfire_mappings <- read.delim("../data/ClassyfireMapping/classyfire.v4.tsv")
+classyfire_mappings$inchikey_14chr <- substring(classyfire_mappings$inchikey, 1, 14)
+classyfire_dict <- read.delim("../data/ClassyfireMapping/chemont_dictionary.tsv")
+```
+
+```{r}
+full_db_14 <- left_join(full_db_14, classyfire_mappings, by = "inchikey_14chr",multiple = "first")
+```
+
+
+```{r}
+full_db_14 <- dplyr::rename(full_db_14, smiles = smiles.x) |>
+    dplyr::select(-smiles.y)
+```
+
+```{r}
+full_db_14$clean_chemont <- lapply(full_db_14$chemont_tree_json, function(x){
+   gsub("\\[", "", x) |> gsub(pattern = "\\]", replacement = "") |> strsplit(split = ",") |> unlist()
+})
+```
+
+```{r}
+cf_names <- classyfire_dict$name
+names(cf_names) <- classyfire_dict$numeric_id |> as.character()
+```
+
+
+```{r}
+full_db_14$chemont_names <- lapply(full_db_14$clean_chemont, function(x){cf_names[x]})
+```
+
+```{r}
+full_db_14$kingdom <- sapply(full_db_14$chemont_names, function(x){x[1]})
+full_db_14$superclass <- sapply(full_db_14$chemont_names, function(x){x[2]})
+full_db_14$class <- sapply(full_db_14$chemont_names, function(x){x[3]})
+full_db_14$subclass <- sapply(full_db_14$chemont_names, function(x){x[4]})
+full_db_14$direct_parent <- sapply(full_db_14$chemont_names, function(x){x[5]})
+
+```
+
+```{r}
+clean_db <- full_db_14 |> dplyr::select(!c(clean_chemont, chemont_names, chemont_tree_json, chemont_other_json))
+write.csv(clean_db,
+          file = "../results/structure_database_classyfire.csv")
+```

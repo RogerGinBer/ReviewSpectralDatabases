@@ -1,0 +1,250 @@
+---
+title: "Molecular structure overlap between compound-centric molecular databases"
+output: html_notebook
+---
+
+### Database overlap analysis
+
+```{r}
+library(ggplot2)
+library(forcats)
+library(dplyr)
+```
+
+
+```{r}
+clean_db <- read.csv("../results/structure_database_classyfire.csv")
+compound_to_db <- read.csv("../results/compound_to_db.csv")
+plot_df <- left_join(compound_to_db, clean_db, "inchikey_14chr")
+
+library(forcats)
+library(paletteer)
+
+# 1. Extreu els colors de la paleta que vulguis i converteix-los en caràcters
+colors_base <- as.character(paletteer_d("ggthemes::Tableau_20"))
+
+# 2. Afegeix el teu color extra (p. ex., un color hexadecimal o pel seu nom en R)
+colors_finals <- c(colors_base[1:13], "#888") # o "purple", "grey", etc.
+
+superclass_levels <- c(
+    "Alkaloids and derivatives",
+    "Benzenoids",
+    "Homogeneous non-metal compounds",
+    "Lipids and lipid-like molecules",
+    "Nucleosides, nucleotides, and analogues",
+    "Organic acids and derivatives",
+    "Organic oxygen compounds",
+    "Organic nitrogen compounds",
+    "Organic polymers",
+    "Organoheterocyclic compounds",
+    "Organosulfur compounds",
+    "Phenylpropanoids and polyketides"
+)
+
+plot_df$superclass[!plot_df$superclass %in% superclass_levels & !is.na(plot_df$superclass)] <- "Other"
+plot_df$superclass[is.na(plot_df$superclass)] <- "No available ClassyFire"
+plot_df$superclass_fct <- factor(plot_df$superclass, levels = c(superclass_levels, "Other", "No available ClassyFire"), ordered = T)
+levels(plot_df$superclass) <- superclass_levels
+```
+
+#### Classyfire ontology analysis
+
+```{r fig.width=12, fig.height=5}
+
+ggplot(plot_df) + 
+    geom_bar(aes(fill=superclass_fct,
+                 y = fct_rev(fct_infreq(source))),
+             position = "stack", show.legend = TRUE) + 
+    labs(fill="Superclass") +
+    theme_minimal() + 
+    scale_x_continuous(labels = scales::label_number_auto(), n.breaks=6L)+
+    xlab("Unique compounds") + 
+    ylab("Structural database")+
+    scale_fill_paletteer_d("ggthemes::Tableau_20", drop = FALSE)+theme(text=element_text(size=13))
+ggsave("../panels/Superclass_StructuralDB.svg", device = "svg", width = 12, height = 5,fix_text_size=FALSE)
+```
+
+```{r fig.width=10}
+
+ggplot(plot_df) + geom_bar(aes(fill=factor(superclass, levels = superclass_levels), y = fct_rev(fct_infreq(source))),
+                           position = "fill") + labs(fill="Superclass") +
+    theme_minimal() + 
+    xlab("Number of molecular structures") + 
+    ylab("Structural database")+  scale_fill_manual(values = colors_finals)
+```
+
+```{r fig.width=10}
+ggplot(plot_df) + geom_bar(aes(fill=fct_lump_n(factor(class), n=10), y = fct_rev(fct_infreq(source))),
+                           position = "stack") + labs(fill="Class") +
+    theme_minimal() + 
+    xlab("Number of molecular structures") + 
+    ylab("Structural database")
+```
+
+
+```{r fig.width=10}
+ggplot(plot_df) + geom_bar(aes(fill=fct_lump_n(factor(subclass), n=12), y = fct_rev(fct_infreq(source))),
+                           position = "stack") + labs(fill="Subclass") +
+    theme_minimal() + 
+    xlab("Number of molecular structures") + 
+    ylab("Structural database")
+```
+
+
+#### Upset plot
+
+```{r }
+library(UpSetR)
+input_lst <- lapply(unique(compound_to_db$source), function(x){
+    compound_to_db$inchikey[compound_to_db$source == x]
+})
+names(input_lst) <- unique((compound_to_db$source))
+upset(fromList(input_lst), nsets = 10, number.angles = 0, order.by = "freq", nintersects = 12, main.bar.color = "#3C5488", sets.bar.color = "#3C5488", matrix.color = "#374E55", text.scale = c(1.3, 1.2, 1.3, 1.2, 1.3, 1.3))
+```
+
+
+```{r }
+svg("UpsetStructuralDB.svg", width = 7, height = 5)
+upset(fromList(input_lst), nsets = 10, number.angles = 0, order.by = "freq", nintersects = 12, main.bar.color = "#3C5488", sets.bar.color = "#3C5488", matrix.color = "#374E55", text.scale = c(1.3, 1.2, 1.3, 1.2, 1.3, 1.3))
+dev.off()
+```
+
+
+#### Heatmap
+
+##### Full InChiKey
+
+```{r}
+overlaps <- lapply(unique(compound_to_db$source), function(x){
+    sapply(unique(compound_to_db$source), function(y){
+        intersect(compound_to_db$inchikey[compound_to_db$source == x],
+                  compound_to_db$inchikey[compound_to_db$source == y]) |> 
+        length()
+    })
+})
+overlaps <- do.call(rbind, overlaps)
+overlaps
+overlaps / diag(overlaps)
+```
+
+```{r}
+library(ggplot2)
+plot_df <- as.data.frame(overlaps / diag(overlaps))
+vars <- colnames(plot_df)
+rownames(plot_df) <- vars
+plot_df$source <- vars
+plot_df <- reshape2::melt(plot_df, id = "source")
+ggplot(plot_df, aes(y=factor(source, levels = levels(variable)), x=variable, fill = value*100)) +
+    geom_tile(height=0.5) +
+    geom_text(aes(label=paste0(round(value,2)*100, "%")), color="white") +
+    theme_minimal() + ylab("Reference database") + xlab("Query database ")+
+    scale_fill_continuous(name = "Overlap (%)")+
+    theme(legend.title = element_text(margin=margin(b=10))) + 
+    ggtitle("Pairwise DB overlap (Full InChIKey)")
+```
+
+##### 14 Character InChIKey
+
+
+```{r}
+compound_to_db$inchikey14chr <- substr(compound_to_db$inchikey, 1, 14)
+
+compound_to_db_14chr <- dplyr::distinct(compound_to_db[,c("inchikey14chr", "source")])
+```
+
+```{r}
+table(compound_to_db_14chr$source)
+length(unique(compound_to_db_14chr$inchikey14chr))
+nrow(compound_to_db_14chr)
+```
+
+```{r}
+db_counts <- table(table(compound_to_db_14chr$inchikey14chr))
+db_counts
+db_counts[1]/length(unique(compound_to_db_14chr$inchikey14chr))
+sum(db_counts[2:length(db_counts)])
+```
+
+```{r}
+overlaps <- lapply(unique(compound_to_db_14chr$source), function(x){
+    sapply(unique(compound_to_db_14chr$source), function(y){
+        intersect(compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == x],
+                  compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == y]) |> 
+        length()
+    })
+})
+overlaps <- do.call(rbind, overlaps)
+overlaps
+overlaps / diag(overlaps)
+```
+
+```{r}
+library(ggplot2)
+plot_df <- as.data.frame(overlaps / diag(overlaps))
+diag(plot_df) <- NA
+vars <- colnames(plot_df)
+rownames(plot_df) <- vars
+plot_df$source <- vars
+plot_df <- reshape2::melt(plot_df, id = "source")
+ggplot(plot_df, aes(y=factor(source, levels = levels(variable)), x=variable, fill = value*100)) +
+    geom_tile(aes(fill = value*100), height=0.85) +
+    geom_text(aes(label=ifelse(!is.na(value), paste0(round(value,2)*100, "%"),"N/A"), fill=value*100,
+              color = after_scale(prismatic::best_contrast(.data$fill, c("white", "black"))))) +
+    theme_minimal() + ylab("Reference database") + xlab(NULL)+
+    scale_fill_viridis_c(name = "Overlap (%)",option = "viridis")+
+    theme(legend.title = element_text(margin=margin(b=10))) + 
+    ggtitle("Pairwise structure overlaps")
+ggsave("../panels/PairwiseStructureOverlaps.svg",device = "svg", width = 8, height = 8)
+```
+
+```{r}
+jaccard_14chr <- lapply(unique(compound_to_db_14chr$source), function(x){
+    sapply(unique(compound_to_db_14chr$source), function(y){
+        1- (length(intersect(compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == x],
+                  compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == y])) /
+        length(union(compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == x],
+              compound_to_db_14chr$inchikey14chr[compound_to_db_14chr$source == y])))
+    })
+})
+jaccard_14chr <- do.call(rbind, jaccard_14chr)
+rownames(jaccard_14chr) <- unique(compound_to_db_14chr$source)
+```
+
+```{r}
+reshape2::melt(jaccard_14chr)
+
+ggplot(reshape2::melt(jaccard_14chr), aes(y=factor(Var1, levels = levels(Var1)), x=Var2, fill = 1-value)) +
+    geom_tile(height=0.9) +
+    geom_text(aes(label=paste0(round(1-value,2))), color="white") +
+    theme_minimal() + ylab(NULL) + xlab(NULL)+
+    scale_fill_continuous(name = "Jaccard index")+
+    theme(legend.title = element_text(margin=margin(b=10)))
+```
+
+```{r}
+hc <- hclust(as.dist(jaccard_14chr))
+plot(hc)
+```
+
+```{r}
+plot_df <- left_join(compound_to_db, clean_db, "inchikey_14chr")
+
+composition_df <- table(plot_df$source, fct_lump_n(factor(plot_df$superclass), n=10)) |> prop.table(margin = 1)
+
+gm <- function(x) exp(mean(log(x)))
+clr <- function(x) {
+  g <- gm(x)
+  log(x / g)
+}
+
+
+hc <- hclust(dist(composition_df))
+plot(hc)
+
+CLR <- t(apply(composition_df, 1, clr))
+
+hc <- hclust(dist(CLR))
+plot(hc)
+
+```
+
